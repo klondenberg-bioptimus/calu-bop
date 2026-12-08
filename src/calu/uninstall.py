@@ -24,6 +24,7 @@ Load everything before the removal starts. The last step may delete the installa
 module runs from, so the module must not import anything afterwards.
 """
 
+import os
 import pwd
 import re
 import shutil
@@ -43,6 +44,12 @@ person at the prompt. Such answers are piped input, a pasted line or an automati
 
 ROOT_HOME = Path("/usr/local/lib/calu")
 """The root installation of `install.sh` (agent/records/PLAN.md D211, D264)."""
+
+ROOT_BIN = Path("/usr/local/bin")
+"""Where `install.sh` puts the commands of the root installation."""
+
+COMMANDS = ("calu", "calu-claude")
+"""The commands of calu's package (`[project.scripts]` in pyproject.toml)."""
 
 COMPOSE_PROJECT = "calu-db"
 """The compose project of the local database (`calu.db.local.PROJECT`)."""
@@ -272,12 +279,44 @@ def _owner(path: Path) -> int | None:
         return None
 
 
+def _links_into(root_bin: Path, root_home: Path) -> list[Path]:
+    """Find the commands in a directory that are links into the root installation.
+
+    uv's receipt is not consulted, so links whose receipt is missing or names fewer commands
+    are found too. A command left in `root_bin` that way makes the next `uv tool install` of
+    `install.sh` fail with "Executable already exists".
+
+    Args:
+        root_bin: The directory of the root installation's commands.
+        root_home: The root installation's directory.
+
+    Returns:
+        The links named in `COMMANDS` whose target, as written in the link, lies inside
+        `root_home`, dangling or not; [] if there are none.
+    """
+    found: list[Path] = []
+    for name in COMMANDS:
+        path = root_bin / name
+        if not path.is_symlink():
+            continue
+        try:
+            target = Path(os.readlink(path))
+        except OSError:
+            continue
+        if not target.is_absolute():
+            target = root_bin / target
+        if Path(os.path.normpath(target)).is_relative_to(root_home):
+            found.append(path)
+    return found
+
+
 def plan(
     euid: int,
     environ: Mapping[str, str],
     module_file: Path,
     runner: Runner | None = None,
     root_home: Path = ROOT_HOME,
+    root_bin: Path = ROOT_BIN,
 ) -> Plan:
     """Decide what `calu uninstall` removes on this machine, changing nothing.
 
@@ -290,6 +329,9 @@ def plan(
         module_file: `calu.__file__`, to find the installation calu runs from.
         runner: Runs docker (to find the local database); None is `run_command`.
         root_home: The root installation's directory.
+        root_bin: The directory of the root installation's commands. As root, every link in
+            it into `root_home` is removed with the installation, also one uv's receipt does
+            not name.
 
     Returns:
         The plan. Paths that do not exist are left out, except the bind-mount sources of the
@@ -339,6 +381,7 @@ def plan(
         )
     elif euid == 0 and env.is_relative_to(root_home):
         commands = [path for path in _entry_points(env) if path.exists() or path.is_symlink()]
+        commands += [path for path in _links_into(root_bin, root_home) if path not in commands]
         result.items += [Item("path", str(path), "a calu command") for path in commands]
         result.items.append(Item("path", str(root_home), "the root installation of calu"))
     elif euid != 0 and env.is_relative_to(root_home):
@@ -350,6 +393,11 @@ def plan(
         commands = [path for path in _entry_points(env) if path.exists() or path.is_symlink()]
         result.items += [Item("path", str(path), "a calu command") for path in commands]
         result.items.append(Item("path", str(env), "your calu installation (uv tool)"))
+    if euid == 0 and not root_home.exists():
+        result.items += [
+            Item("path", str(path), "a link left from a removed root installation of calu")
+            for path in _links_into(root_bin, root_home)
+        ]
     if euid != 0 and (root_home / "calu").exists() and not _in_root(env, root_home):
         result.notes.append(
             f"root's installation in {root_home} and its files: `sudo calu uninstall`"

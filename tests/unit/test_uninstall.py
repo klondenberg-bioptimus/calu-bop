@@ -151,6 +151,61 @@ def test_a_checkout_is_not_removed_and_roots_installation_is_named(tmp_path: Pat
     assert any("Docker is not installed" in note for note in chosen.notes)
 
 
+def root_install(root_home: Path) -> Path:
+    """Create a root installation of calu whose receipt names only `calu`.
+
+    Args:
+        root_home: The installation's directory (`/usr/local/lib/calu` on a machine).
+
+    Returns:
+        The `calu/__init__.py` inside it.
+    """
+    env = root_home / "calu"
+    module = env / "lib" / "python3.14" / "site-packages" / "calu" / "__init__.py"
+    module.parent.mkdir(parents=True)
+    module.write_text("")
+    (env / "uv-receipt.toml").write_text("[tool]\nentrypoints = []\n")
+    return module
+
+
+def test_roots_run_removes_links_into_the_installation_the_receipt_does_not_name(
+    tmp_path: Path,
+) -> None:
+    """A link in the commands' directory into the root installation goes with it, receipt or
+    not; a file of the same name that is no such link stays. A link left behind would make the
+    next `uv tool install` fail with "Executable already exists"."""
+    root_home = tmp_path / "usr-local-lib-calu"
+    root_bin = tmp_path / "usr-local-bin"
+    root_bin.mkdir()
+    module = root_install(root_home)
+    (root_bin / "calu-claude").symlink_to(root_home / "calu" / "bin" / "calu-claude")
+    (root_bin / "calu").write_text("#!/bin/sh\n")  # someone else's
+
+    chosen = uninstall.plan(0, {}, module, no_docker, root_home, root_bin)
+
+    targets = [item.target for item in chosen.items]
+    assert str(root_bin / "calu-claude") in targets
+    assert str(root_bin / "calu") not in targets
+    assert targets.index(str(root_bin / "calu-claude")) < targets.index(str(root_home))
+
+
+def test_roots_run_removes_links_left_by_a_removed_root_installation(tmp_path: Path) -> None:
+    """With the root installation gone, its dangling links are still removed, also when the
+    calu that runs is another installation."""
+    home = tmp_path / "home"
+    module = user_install(home)
+    root_home = tmp_path / "usr-local-lib-calu"
+    root_bin = tmp_path / "usr-local-bin"
+    root_bin.mkdir()
+    (root_bin / "calu-claude").symlink_to(root_home / "calu" / "bin" / "calu-claude")
+    (root_bin / "other").symlink_to(root_home / "calu" / "bin" / "other")
+
+    chosen = uninstall.plan(0, {"HOME": str(home)}, module, no_docker, root_home, root_bin)
+
+    removed = [item.target for item in chosen.items if "removed root installation" in item.what]
+    assert removed == [str(root_bin / "calu-claude")]
+
+
 def test_the_confirmation_must_be_the_phrase_and_typed_by_hand() -> None:
     """The phrase must match exactly. An answer in under `MIN_SECONDS` is refused as automated.
     The end of the input is no confirmation."""

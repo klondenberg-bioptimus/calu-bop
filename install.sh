@@ -30,7 +30,9 @@
 #                       needed, a Python build. From PyPI it takes only files uploaded at least
 #                       MIN_AGE ago, which guards against a compromised fresh release.
 #                       `uv tool install` does not read calu's uv.lock. As root, everything
-#                       goes into /usr/local/lib/calu and the command into /usr/local/bin.
+#                       goes into /usr/local/lib/calu and the command into /usr/local/bin;
+#                       links there into /usr/local/lib/calu are deleted first, since uv
+#                       refuses to replace a command its receipt does not name.
 #                       Root owns it, and only root can write to it; `calu ... --sudo` checks
 #                       this before it runs calu as root. As a user it goes where uv puts tools
 #                       (the command into ~/.local/bin).
@@ -266,12 +268,35 @@ get_uv() {
     UV="$into/uv"
 }
 
+# Step 4, before the installation as root. uv refuses to replace a command in ROOT_BIN that
+# its receipt in ROOT_HOME/calu does not name ("Executable already exists"). A link into
+# ROOT_HOME is calu's own, left by a removal or an installation that broke off, so it is
+# deleted; uv writes it again. Any other file named `calu` or `calu-claude` there is not
+# calu's: the script fails and names it, and leaves it as it is.
+clear_stale_commands() {
+    local name path
+    for name in calu calu-claude; do
+        path="$ROOT_BIN/$name"
+        if [ -L "$path" ]; then
+            case "$(readlink "$path")" in
+                "$ROOT_HOME"/*)
+                    rm -f "$path"
+                    continue
+                    ;;
+            esac
+        fi
+        [ -e "$path" ] || [ -L "$path" ] || continue
+        fail "$path exists and is no command of calu's installation in $ROOT_HOME; remove or rename it, then run this again"
+    done
+}
+
 # Step 4. Installs calu with uv, from SOURCE at REF. As root, into ROOT_HOME with the command
-# in ROOT_BIN; it then deletes ROOT_HOME/cache and removes the other-write bit from everything
-# under ROOT_HOME. As a user, into uv's tool directory.
+# in ROOT_BIN, after clear_stale_commands; it then deletes ROOT_HOME/cache and removes the
+# other-write bit from everything under ROOT_HOME. As a user, into uv's tool directory.
 install_calu() {
     local spec="git+${SOURCE}@${REF}"
     if is_root; then
+        clear_stale_commands
         say "installing calu ($spec) for root into $ROOT_HOME, the command in $ROOT_BIN"
         # umask 022: everything written is root's and not writable by others (`--sudo` checks it).
         (
