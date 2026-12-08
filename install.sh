@@ -28,6 +28,10 @@
 #                       Root owns it, and only root can write to it; `calu ... --sudo` checks
 #                       this before it runs calu as root. As a user it goes where uv puts tools
 #                       (the command into ~/.local/bin).
+#   4a. record_source   writes the source and the ref into calu's own tool environment
+#                       (the file calu-install-source there: `source=URL`, `ref=REF`), so that
+#                       `calu upgrade` (`sudo calu upgrade` for root's) runs this script again
+#                       from the same repository and branch. It goes when calu is uninstalled
 #   5. add_sandbox      only with --with-sandbox: bubblewrap and socat, and on Ubuntu 23.10 and
 #                       later an AppArmor profile that lets bubblewrap create user namespaces
 #   6. say_next         prints the next commands
@@ -39,7 +43,7 @@
 #
 # Apart from that setup, the script starts nothing, creates no database, changes no calu
 # setting and writes nothing outside the places named above. The setup runs only when you
-# answer yes. Running the script again updates calu. `calu uninstall` (or `sudo calu
+# answer yes. Running the script again updates calu; `calu upgrade` does that for you. `calu uninstall` (or `sudo calu
 # uninstall`) removes calu, its logins and its local database, but none of the programs of
 # steps 2, 3 and 5. Every function is defined before the last line calls `main`, so a download
 # that breaks off runs nothing.
@@ -53,6 +57,7 @@ set -euo pipefail
 CALU_SOURCE_DEFAULT="https://github.com/kadeng/calu"
 ROOT_HOME="/usr/local/lib/calu"      # the root installation (agent/records/PLAN.md D211)
 ROOT_BIN="/usr/local/bin"
+RECORD_NAME="calu-install-source"   # in calu's tool environment; read by `calu upgrade`
 
 # Python packages are taken only when uploaded at least this long ago (D279): a release that
 # an attacker publishes is usually found and withdrawn within days.
@@ -92,8 +97,8 @@ install_packages() {
 }
 
 # Step 1. Arguments: the script's arguments. Sets REF, SOURCE and SANDBOX. Prints the usage and
-# exits on --help; fails on an unknown option, a bad --ref, a system that is not Linux, or
-# --with-sandbox without root.
+# exits on --help; fails on an unknown option, a bad --ref, a --source that is empty, starts
+# with "-" or holds white space, a system that is not Linux, or --with-sandbox without root.
 check_system() {
     REF="main" SOURCE="$CALU_SOURCE_DEFAULT" SANDBOX=0
     while [ $# -gt 0 ]; do
@@ -106,6 +111,7 @@ check_system() {
         esac
     done
     case "$REF" in *[!A-Za-z0-9._/-]*|-*|"") fail "--ref takes a branch, tag or commit, not '$REF'" ;; esac
+    case "$SOURCE" in *[[:space:]]*|-*|"") fail "--source takes a git repository URL, not '$SOURCE'" ;; esac
     [ "$(uname -s)" = "Linux" ] || fail "calu runs on Linux (WSL2, a container or an SSH host count)"
     if [ "$SANDBOX" -eq 1 ] && ! is_root; then
         fail "--with-sandbox installs system packages; run the script with sudo"
@@ -193,6 +199,22 @@ install_calu() {
     fi
 }
 
+# Step 4a. Writes `source=SOURCE` and `ref=REF` into RECORD_NAME in calu's tool environment:
+# ROOT_HOME/calu as root (root's file, mode 644, like the rest of the installation), else
+# `uv tool dir`/calu. Written to a temporary file next to it and moved over, so a reader sees
+# the old record or the new one. Fails when that environment is missing.
+record_source() {
+    local env_dir
+    if is_root; then env_dir="$ROOT_HOME/calu"; else env_dir="$("$UV" tool dir)/calu"; fi
+    [ -d "$env_dir" ] || fail "calu was installed, but its environment $env_dir is missing"
+    (
+        umask 022
+        printf 'source=%s\nref=%s\n' "$SOURCE" "$REF" >"$env_dir/$RECORD_NAME.tmp"
+        mv -f "$env_dir/$RECORD_NAME.tmp" "$env_dir/$RECORD_NAME"
+    )
+    say "recorded for \`calu upgrade\`: $SOURCE at $REF"
+}
+
 # Step 5. Only with --with-sandbox (root). Installs bubblewrap and socat. On Ubuntu 23.10 and
 # later it also writes /etc/apparmor.d/bwrap and loads it with apparmor_parser, if the profile
 # is missing.
@@ -233,7 +255,7 @@ Next steps (as your own user, not as root):
   sudo calu setup          the database and your calu user password (root's logins in /etc/calu)
   calu serve --sudo --web  the server and the web interface: calu as root, Claude Code as you
   calu doctor --sudo .     what is in place and what is missing
-Run this script again to update calu; `sudo calu uninstall` removes it.
+`sudo calu upgrade` updates calu from the same repository and branch; `sudo calu uninstall` removes it.
 EOF
     else
         case ":$PATH:" in
@@ -246,7 +268,7 @@ Next steps:
   calu setup         the database and your calu user password
   calu serve --web   the server and the web interface; or the VSCode extension, calu attach
   calu doctor        what is in place and what is missing
-Run this script again to update calu; `calu uninstall` removes it.
+`calu upgrade` updates calu from the same repository and branch; `calu uninstall` removes it.
 EOF
     fi
 }
@@ -285,6 +307,7 @@ main() {
     need_tools
     get_uv
     install_calu
+    record_source
     add_sandbox
     say_next
     offer_setup

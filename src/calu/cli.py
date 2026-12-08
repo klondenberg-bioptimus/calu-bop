@@ -1047,6 +1047,73 @@ def cmd_db_reset(args: argparse.Namespace, store: CredentialStore) -> None:
         wipe(url)
 
 
+def cmd_upgrade(
+    args: argparse.Namespace,
+    store: CredentialStore,
+    fetch: Callable[[str], str] | None = None,
+    run: Callable[[list[str]], int] | None = None,
+) -> None:
+    """Install calu again from the repository and branch it came from (`calu.upgrade`).
+
+    Side effects: reads calu's install record and `direct_url.json`, downloads `install.sh`
+    of the chosen branch from GitHub (one HTTPS request), and runs it with bash, which
+    reinstalls calu (as root: the root installation) and records the source again. It may
+    offer `calu setup`, which asks on the terminal.
+
+    Args:
+        args: Parsed arguments: `source` and `ref` override what was found; `dry_run` only
+            prints what would be run.
+        store: The credential store (unused: nothing is decrypted).
+        fetch: Downloads `install.sh` (`calu.containers.fetch_installer`; tests pass a fake).
+        run: Runs the script (`calu.upgrade.run_command`; tests pass a fake).
+
+    Raises:
+        CliError: If calu runs from a checkout, the installation belongs to another user
+            than this process (root's needs `sudo calu upgrade`), the record cannot be
+            trusted, the source is no GitHub repository, the download fails, or the script
+            fails.
+    """
+    from calu import containers, upgrade
+
+    recorded = upgrade.direct_url()
+    if upgrade.is_editable(recorded):
+        raise CliError(
+            "this calu runs from a checkout (an editable install): update it there, e.g. "
+            "`git pull && uv sync`"
+        )
+    prefix = Path(sys.prefix)
+    owner = prefix.stat().st_uid
+    try:
+        upgrade.check_rights(owner, os.geteuid())
+        found = upgrade.installed_source(prefix, owner, recorded)
+    except upgrade.UpgradeError as exc:
+        raise CliError(str(exc)) from exc
+    chosen = upgrade.InstallSource(
+        args.source or found.source,
+        args.ref or found.ref,
+        found.origin if not (args.source or args.ref) else "given on the command line",
+    )
+    try:
+        url = containers.installer_url(chosen.source, chosen.ref)
+    except containers.ContainerError as exc:
+        raise CliError(
+            f"calu upgrade downloads install.sh from GitHub, and {chosen.source} at "
+            f"{chosen.ref} gives no GitHub address ({exc}). Run install.sh of that repository "
+            f"by hand: bash install.sh --source {chosen.source} --ref {chosen.ref}"
+        ) from exc
+    print(f"calu upgrade: {chosen.source} at {chosen.ref} ({chosen.origin})")
+    print(f"calu upgrade: install.sh from {url}")
+    if args.dry_run:
+        return
+    try:
+        script = (fetch or containers.fetch_installer)(url)
+    except containers.ContainerError as exc:
+        raise CliError(str(exc)) from exc
+    code = upgrade.run_installer(script, chosen, run or upgrade.run_command)
+    if code != 0:
+        raise CliError(f"install.sh ended with exit code {code}; see its output above")
+
+
 def cmd_uninstall(args: argparse.Namespace, store: CredentialStore) -> None:
     """Remove calu from this machine: logins, state, the local database, the installation.
 
@@ -2763,7 +2830,9 @@ def _join_container(
         install=install,
         installer=installer,
         install_missing=agreed,
-        login_entry=containers.login_entry(login, password, store.kdf),
+        login_entry=containers.login_entry(
+            login, password, store.kdf, host_network=container.host_network
+        ),
         password=password is not None,
         env_file=env_text,
     )
@@ -4946,6 +5015,34 @@ def _without_checker_keys(
     return {name: value for name, value in environ.items() if name not in hidden}
 
 
+def _wizard_privileges(store: CredentialStore, environ: Mapping[str, str]) -> wizard.Privileges:
+    """Find out, without a password, which of the person's commands need sudo here.
+
+    Side effects: reads the names of the store's entries (nothing is decrypted), root's
+    place file (`calu.db.place`), the owner of calu's installed package and the access to
+    Docker's socket (`wizard.docker_access`); it starts no process.
+
+    Args:
+        store: This account's credential store.
+        environ: The environment, for `DOCKER_HOST`.
+
+    Returns:
+        What `wizard.privilege_notes` turns into advice. A store that cannot be read counts
+        as one without the `user` login, so the wizard still starts.
+    """
+    try:
+        own_login = logins.USER in set(store.names())
+    except CredentialError, OSError:
+        own_login = False
+    return wizard.Privileges(
+        is_root=os.geteuid() == 0,
+        own_login=own_login,
+        root_place=_place_or_none() is not None,
+        installed_by_root=Path(wizard.__file__).stat().st_uid == 0,
+        docker=wizard.docker_access(environ),
+    )
+
+
 def cmd_wizard(
     args: argparse.Namespace,
     store: CredentialStore,
@@ -4955,24 +5052,53 @@ def cmd_wizard(
 
     It is not a calu session: Claude Code runs as this user with this user's Claude Code
     login, every command and write waits for the person's approval, and auto mode and the
-    bypass of permission prompts are locked off. The environment it gets is this process's
-    without calu's checker keys (`_without_checker_keys`).
+    bypass of permission prompts are locked off. Its system prompt says which of the
+    person's commands need sudo here (`_wizard_privileges`).
+
+    Its environment is this process's, unfiltered; the manual approval secures the session.
+    `CLAUDE_CODE_USE_BEDROCK=1` is added with `--bedrock`, or when the person answers yes to
+    "Use AWS Bedrock?". That question is asked only without a subscription login, without
+    `ANTHROPIC_API_KEY` and without the variable set already (`wizard.should_ask_bedrock`).
+    Between a subscription and a key Claude Code chooses itself.
+
+    Side effects: reads Claude Code's credentials file to see whether there is a
+    subscription login (`calu.ide.question.has_subscription`; nothing of it is kept or
+    printed); may ask the question on the terminal.
 
     Args:
-        args: Parsed arguments: `request`, the words of the first message (may be empty).
-        store: Unused; the wizard uses no credential of calu's.
+        args: Parsed arguments: `request`, the words of the first message (may be empty);
+            `bedrock`, whether to set `CLAUDE_CODE_USE_BEDROCK=1` without asking.
+        store: The credential store; only the names of its entries are read, nothing is
+            decrypted.
         execute: Replaces this process with Claude Code (tests pass a fake).
 
     Raises:
-        CliError: Without a terminal, or if Claude Code or calu's plugins cannot be found or
-            Claude Code cannot be started.
+        CliError: Without a terminal, if the input ends at the question, or if Claude Code or
+            calu's plugins cannot be found or Claude Code cannot be started.
     """
     if not sys.stdin.isatty() or not sys.stdout.isatty():
         raise CliError("calu wizard is Claude Code's terminal UI and needs a terminal")
+    # Imported here: `calu.cli` keeps its start-up imports small (test_startup_imports.py).
+    from calu.ide.question import has_subscription
+
     try:
         claude = claude_path(None)
-        environment = _without_checker_keys(os.environ)
-        wizard.start(args.request, claude, environment, execute)
+        environment = dict(os.environ)
+        bedrock = bool(args.bedrock)
+        if not bedrock and wizard.should_ask_bedrock(
+            environment, has_subscription(environment, Path.home())
+        ):
+            answer = ask(
+                "Claude Code has no subscription login and no ANTHROPIC_API_KEY here. "
+                "Use AWS Bedrock? yes/no",
+                "no",
+                "--bedrock",
+            )
+            bedrock = answer.lower() in ("yes", "y")
+        if bedrock:
+            environment[wizard.BEDROCK_ENV] = "1"
+        found = _wizard_privileges(store, os.environ)
+        wizard.start(args.request, claude, environment, execute, found=found)
     except LaunchError as exc:
         raise CliError(str(exc)) from exc
     except OSError as exc:
@@ -8332,7 +8458,13 @@ def build_parser() -> argparse.ArgumentParser:
         "for setting up calu in a container and for calu's configuration. It runs as you, "
         "with your Claude Code login, in this directory. Every command and every write waits "
         "for your approval; auto mode and the bypass of permission prompts are locked off. "
-        "Steps that need the calu user password, a key or sudo are yours to run.",
+        "Steps that need the calu user password, a key or sudo are yours to run. Without a "
+        "subscription login and without ANTHROPIC_API_KEY it asks whether to use AWS Bedrock.",
+    )
+    p.add_argument(
+        "--bedrock",
+        action="store_true",
+        help="set CLAUDE_CODE_USE_BEDROCK=1 for Claude Code without asking",
     )
     p.add_argument(
         "request",
@@ -8771,6 +8903,22 @@ def build_parser() -> argparse.ArgumentParser:
         "--dry-run", action="store_true", help="only list what would be removed and what stays"
     )
     p.set_defaults(handler=cmd_uninstall)
+
+    p = sub.add_parser(
+        "upgrade",
+        help="install calu again from the repository and branch it was installed from "
+        "(`sudo calu upgrade` for root's installation)",
+        description="Download install.sh of the branch calu was installed from and run it "
+        "with the same --source and --ref. install.sh records them at each install; for an "
+        "older installation they come from its direct_url.json, else "
+        "https://github.com/kadeng/calu at main.",
+    )
+    p.add_argument("--source", help="install from this git repository instead (then recorded)")
+    p.add_argument("--ref", help="install this branch, tag or commit instead (then recorded)")
+    p.add_argument(
+        "--dry-run", action="store_true", help="only print the source and the script's address"
+    )
+    p.set_defaults(handler=cmd_upgrade)
 
     p = sub.add_parser("credential", help="manage the encrypted credential store")
     p.add_argument("action", choices=["list", "set", "remove"])

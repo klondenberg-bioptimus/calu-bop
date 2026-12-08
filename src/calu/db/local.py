@@ -434,6 +434,37 @@ def network_login(login: Target) -> Target:
     return Target(variant="server", conninfo=conninfo, auth=login.auth)
 
 
+def loopback_login(login: Target) -> Target:
+    """Describe the same password login as a container on the host's network reaches it.
+
+    A container started with `--network host` shares the host's 127.0.0.1, so it reaches
+    the database on the port the host publishes, as the host does. The role, the database
+    and the password stay, and so does `require_auth=scram-sha-256`. The result is of the
+    variant `server`, so the container's calu never tries to start the database itself.
+
+    Args:
+        login: A login of the local database, as this machine stores it (variant `docker`).
+
+    Returns:
+        The login of the variant `server` for `127.0.0.1:<the published port>`.
+
+    Raises:
+        TargetError: If the login does not use a password or is not of the variant `docker`.
+    """
+    if not isinstance(login.auth, PasswordAuth):
+        raise TargetError("only a password login can be handed to a dev container")
+    if login.docker is None:
+        raise TargetError("only a login of the local Docker database has a port on 127.0.0.1")
+    conninfo = {
+        "host": "127.0.0.1",
+        "port": str(login.docker.port),
+        "dbname": login.conninfo.get("dbname", DATABASE),
+        "user": login.user,
+        "require_auth": "scram-sha-256",
+    }
+    return Target(variant="server", conninfo=conninfo, auth=login.auth)
+
+
 def up(
     port: int = DEFAULT_PORT, owner_password: str | None = None, data: str = VOLUME_DATA
 ) -> None:

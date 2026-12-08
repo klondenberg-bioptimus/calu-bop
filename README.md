@@ -45,7 +45,8 @@ Open  <http://calu.localhost:8800/> and sign in with the same password. The comm
 `calu start` in a project folder opens a session in the terminal client. Install the VSCode extension from the file **extensions/vscode/calu.vsix**
 
 [Installation](DOCUMENTATION.md#installation) describes each step and the other ways
-to install. `sudo calu uninstall` removes Calu again.
+to install. `sudo calu upgrade` updates Calu from the repository and branch it was
+installed from; `sudo calu uninstall` removes it again.
 
 ## More about Calu
 

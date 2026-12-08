@@ -81,7 +81,8 @@ def given(
         env_file: The host's env file for a store without one.
 
     Returns:
-        The input, with a login entry made with test cost parameters.
+        The input, with a login entry made with test cost parameters for the container's
+        kind of network (`found.host_network`).
     """
     install = containers.calu_install(found, HOST)
     return containers.JoinInput(
@@ -89,7 +90,9 @@ def given(
         install=install,
         installer=INSTALLER if install.needed else None,
         install_missing=install_missing,
-        login_entry=containers.login_entry(login(), "user-pw" if password else None, TEST_KDF),
+        login_entry=containers.login_entry(
+            login(), "user-pw" if password else None, TEST_KDF, host_network=found.host_network
+        ),
         password=password,
         env_file=env_file,
     )
@@ -269,6 +272,22 @@ def test_the_login_entry_opens_with_the_same_password_at_the_network_address() -
     assert Target.parse(base64.b64decode(str(plain["secret"]))) == target
 
 
+def test_a_container_on_the_hosts_network_is_not_connected_and_gets_the_loopback_login() -> None:
+    """`--network host`: no step 2, which Docker would refuse; the login is for 127.0.0.1 on
+    the host's published port (5544 here), of the variant `server`, with the same password."""
+    on_host = container(networks=frozenset({"host"}), host_network=True)
+    plan = containers.plan_join(on_host, given(on_host))
+    assert numbers(plan) == ["4", "6"]
+    assert "127.0.0.1" in plan.steps[0].why
+    assert "runs on the host's network" in "\n".join(plan.notes)
+    stdin = plan.steps[0].stdin or ""
+    target = Target.parse(decrypt_entry(logins.USER, json.loads(stdin), "user-pw"))
+    assert target.variant == "server" and target.docker is None
+    assert target.conninfo["host"] == "127.0.0.1" and target.conninfo["port"] == "5544"
+    assert target.conninfo["require_auth"] == "scram-sha-256"
+    assert target.auth == login().auth
+
+
 def scripted(
     probe: str, inspect: object | None = None, failing: str = ""
 ) -> tuple[containers.Runner, list[tuple[list[str], str | None]]]:
@@ -325,6 +344,8 @@ def test_inspect_reads_dockers_answer_and_the_probe() -> None:
         users=("dev", "ada"),
     )
     assert seen[1][0][:5] == ["docker", "exec", "-u", "root", "mydev"]
+    on_host, _ = scripted(PROBE, {**INSPECTED, "HostConfig": {"NetworkMode": "host"}})
+    assert containers.inspect("mydev", on_host).host_network
     stopped, seen = scripted(PROBE, {**INSPECTED, "State": {"Running": False}})
     assert not containers.inspect("mydev", stopped).running and len(seen) == 1
     missing, _ = scripted(PROBE, None)
@@ -352,16 +373,21 @@ def test_carry_out_stops_at_a_failing_step_but_not_at_the_check() -> None:
     assert not any(INSTALLER.strip() in line or "ciphertext" in line for line in said)
 
 
+@pytest.mark.parametrize("host_network", [False, True], ids=["bridge", "host-network"])
 def test_join_from_the_command_line_asks_and_records(
     monkeypatch: pytest.MonkeyPatch,
     store: CredentialStore,
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
+    host_network: bool,
 ) -> None:
     """The whole command with a fake Docker, a fake download and a fake database.
 
-    Replaced for the test: `local_db.up`, `set_restart` and `initialized` (nothing starts),
-    `containers.host_calu`, `cli._with_admin` (no connection; it records the call).
+    On the default network the container is connected to calu's network and gets the login
+    for calu-db:5432; on the host's network it is not connected and gets the login for
+    127.0.0.1 on the host's port. Replaced for the test: `local_db.up`, `set_restart` and
+    `initialized` (nothing starts), `containers.host_calu`, `cli._with_admin` (no
+    connection; it records the call).
     `XDG_CONFIG_HOME` points at `tmp_path`, so the env file read is the test's own. Without a
     terminal the question of step 3a is answered "no".
     """
@@ -383,7 +409,8 @@ def test_join_from_the_command_line_asks_and_records(
         return "step 7: recorded"
 
     monkeypatch.setattr(cli, "_with_admin", with_admin)
-    run, seen = scripted(PROBE, INSPECTED)
+    inspected = {**INSPECTED, "HostConfig": {"NetworkMode": "host" if host_network else "bridge"}}
+    run, seen = scripted(PROBE, inspected)
     fetched: list[str] = []
 
     def fetch(url: str) -> str:
@@ -399,15 +426,17 @@ def test_join_from_the_command_line_asks_and_records(
     assert started == [(5544, None, "/srv/db")]
     assert fetched == [f"https://raw.githubusercontent.com/kadeng/calu/{HOST.commit}/install.sh"]
     commands = [args for args, _ in seen]
-    assert ["docker", "network", "connect", "calu", "mydev"] in commands
+    connected = ["docker", "network", "connect", "calu", "mydev"] in commands
+    assert connected != host_network
     # The probe names apt-get too; step 3a's commands are the package install and Claude
     # Code's installer, and neither may run after a "no".
     joined = [" ".join(args) for args in commands]
     assert not any("apt-get update" in line or "apt-get install" in line for line in joined)
     assert not any(containers.CLAUDE_INSTALLER in line for line in joined), "the answer was no"
     entry = json.loads(next(stdin for args, stdin in seen if "--entry" in args) or "")
-    assert Target.parse(decrypt_entry(logins.USER, entry, "user-pw")).conninfo["host"] == (
-        "calu-db"
+    conninfo = Target.parse(decrypt_entry(logins.USER, entry, "user-pw")).conninfo
+    assert (conninfo["host"], conninfo["port"]) == (
+        ("127.0.0.1", "5544") if host_network else ("calu-db", "5432")
     )
     assert recorded and "step 7: recorded" in out
     assert "has no user namespaces" in out and "calu serve --user dev" in out

@@ -20,6 +20,17 @@ Docker network `calu`. The container stays up (`--restart unless-stopped`).
 - Steps that are always the person's: `calu setup`, `calu container join`, `calu keys set`,
   typing the password into the server's tmux session, `calu login` in the container (it
   opens a browser sign-in), `calu project add`, and anything with `sudo`.
+- **Sudo.** Your system prompt says what `calu wizard` found at its start: whether calu's
+  login is root's, and whether this account may use Docker. Give every line the person
+  runs in the form it says, from the first one on. When calu's login is root's, the host's
+  commands that use the login or the database need `sudo` (`sudo calu container join NAME`,
+  `sudo calu keys set ...`, `sudo calu db migrate`), and the ones that use only Docker do
+  not. A command inside the container (`docker exec ...`) runs as the container's user and
+  never needs sudo for calu's login. Without that note in the system prompt, `calu doctor`
+  tells it: "credentials: none in this account; calu runs as root here" means root's login.
+  The error "There is no calu login on this machine" from a host command means it lacked
+  `sudo`; never answer it with `calu setup` without sudo, which would create a second
+  database.
 - Ask one question at a time, with your recommendation first and why.
 
 ## 1. Look at what is there (read-only)
@@ -66,7 +77,10 @@ calu container create NAME --folder ~/projects/shop [--clone URL] [--mount /proj
 The uid and gid default to the folder's owner; the mount to `/projects/<folder name>`. It
 also creates the volume `NAME-home` for the home of the user Claude Code runs as.
 
-An existing one: it must run (`docker start NAME`, after asking). For an unprivileged user
+An existing one: it must run (`docker start NAME`, after asking). One on the host's network
+(`docker inspect -f '{{.HostConfig.NetworkMode}}' NAME` says `host`) cannot join calu's
+network; join leaves that step out and gives it the login for 127.0.0.1, where it reaches
+the database as the host does. `calu container status` does not show it as "joined". For an unprivileged user
 that is missing, use the owner of the project folder on the host (`stat -c '%u:%g' DIR`):
 
 ```bash
@@ -77,13 +91,22 @@ docker exec -u dev NAME test -w /projects/shop && echo writable
 ## 4. Join: the person's step
 
 ```bash
-calu container join NAME
+calu container join NAME        # sudo calu container join NAME when calu's login is root's
 ```
 
 It asks for the calu user password, connects the container to the network, installs calu
 there in the host's version, offers bubblewrap and socat (yes), stores the login and runs
-`calu doctor` inside. When the host's calu comes from a local checkout, join says so; the
-person then adds `--calu-ref main --calu-source https://github.com/kadeng/calu`.
+`calu doctor` inside. The host's version means the same repository and the same commit as
+the host's calu, a fork included: both use one database, so they must agree on its schema.
+`calu upgrade --dry-run` on the host shows the repository and branch; `calu --version` the
+commit. The container must be able to clone that repository (a private fork needs git
+credentials there).
+
+When the host's calu comes from a local checkout, join says so. Then name the repository the
+checkout was pushed to and the host's commit, not another repository's `main`:
+`--calu-source <the checkout's GitHub URL> --calu-ref <the commit of calu --version>`. The
+commit must be pushed there. After an upgrade on the host, join again: it installs the new
+commit.
 
 `calu doctor` run as root in a container with the sandbox options can say that bubblewrap
 cannot create a sandbox; as an unprivileged user it can. Whether Claude Code's sandbox

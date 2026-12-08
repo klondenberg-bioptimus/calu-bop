@@ -18,6 +18,10 @@ network and reaches it as `calu-db:5432`:
     6  calu doctor                              ──►  its report
     7  a row of `containers`                         (the caller, with the user login)
 
+A container on the host's network (`--network host`) cannot be connected to another network.
+For it, step 2 is left out, and the login of step 4 is for 127.0.0.1 on the port the host
+publishes (`calu.db.local.loopback_login`), the address the host's own calu uses.
+
 `inspect` asks Docker and the container what is there. `plan_join` turns that into the steps
 with the exact commands. `carry_out` runs them through a `Runner` the caller passes, so tests
 run no command. Everything in the container runs as root (`docker exec -u root`), because
@@ -38,7 +42,7 @@ from importlib import metadata
 from calu import logins
 from calu.credentials import KdfParams, encrypt_entry, plain_entry, wipe
 from calu.db import Db
-from calu.db.local import DockerNames, network_login
+from calu.db.local import DockerNames, loopback_login, network_login
 from calu.db.target import Target
 
 Runner = Callable[[list[str], str | None], subprocess.CompletedProcess[str]]
@@ -160,6 +164,9 @@ class Container:
     id: str
     running: bool
     networks: frozenset[str] = frozenset()
+    host_network: bool = False
+    """Whether it runs on the host's network (`--network host`): it shares the host's
+    127.0.0.1 and cannot be connected to another network."""
     calu: str = ""
     """What `calu --version` printed in it as root; "" for no calu."""
     programs: frozenset[str] = frozenset()
@@ -203,7 +210,8 @@ def inspect(name: str, run: Runner) -> Container:
         run: Runs the commands.
 
     Returns:
-        What was found; for a container that does not run, only its id and networks.
+        What was found; for a container that does not run, only its id, its networks and
+        whether it runs on the host's network.
 
     Raises:
         ContainerError: If Docker does not know the container, its answer cannot be read,
@@ -218,10 +226,13 @@ def inspect(name: str, run: Runner) -> Container:
         ident = str(found["Id"])
         running = bool(found["State"]["Running"])
         networks = frozenset((found.get("NetworkSettings") or {}).get("Networks") or {})
+        host_network = (found.get("HostConfig") or {}).get("NetworkMode") == "host"
     except (ValueError, LookupError, TypeError, AttributeError) as exc:
         raise ContainerError(f"cannot read what Docker says about {name!r}: {exc}") from exc
     if not running:
-        return Container(name=name, id=ident, running=False, networks=networks)
+        return Container(
+            name=name, id=ident, running=False, networks=networks, host_network=host_network
+        )
     probed = run(["docker", "exec", "-u", "root", name, "sh", "-c", PROBE_SCRIPT], None)
     if probed.returncode != 0:
         said = (probed.stderr or probed.stdout).strip()
@@ -237,6 +248,7 @@ def inspect(name: str, run: Runner) -> Container:
         id=ident,
         running=True,
         networks=networks,
+        host_network=host_network,
         calu=(values.get("calu") or [""])[0],
         programs=frozenset(values.get("has", [])),
         package_manager=(values.get("pkg") or [None])[0],
@@ -497,11 +509,15 @@ class JoinInput:
     """Notes of the caller, printed first."""
 
 
-def login_entry(login: Target, password: str | None, kdf: KdfParams) -> dict[str, object]:
+def login_entry(
+    login: Target, password: str | None, kdf: KdfParams, host_network: bool = False
+) -> dict[str, object]:
     """Build the container's `user` entry from the host's user login.
 
-    The login is the same role with the same password at the database's network address
-    (`calu.db.local.network_login`). It is encrypted with the host's user password, so the
+    The login is the same role with the same password at the address the container reaches
+    the database at: its alias in calu's network (`calu.db.local.network_login`), or for a
+    container on the host's network 127.0.0.1 on the published port
+    (`calu.db.local.loopback_login`). It is encrypted with the host's user password, so the
     container's calu asks for the same password.
 
     Args:
@@ -509,14 +525,18 @@ def login_entry(login: Target, password: str | None, kdf: KdfParams) -> dict[str
         password: The host's user password; None for a store without one (the entry is then
             stored unprotected, as on the host).
         kdf: The Argon2id cost parameters.
+        host_network: Whether the container runs on the host's network
+            (`Container.host_network`).
 
     Returns:
         The store entry (`calu.credentials`), as JSON values.
 
     Raises:
-        TargetError: If the login does not use a password.
+        TargetError: If the login does not use a password, or, with `host_network`, is not
+            a login of the local Docker database.
     """
-    secret = bytearray(network_login(login).dump())
+    target = loopback_login(login) if host_network else network_login(login)
+    secret = bytearray(target.dump())
     try:
         if password is None:
             return plain_entry(secret)
@@ -602,7 +622,10 @@ def plan_join(container: Container, given: JoinInput) -> Plan:
     """Build steps 2 to 6 of `calu container join` (section 5.2).
 
     Step 1 (the database runs on its network) and step 7 (the row) are the caller's. Step 2
-    (`docker network connect`) acts on the host's Docker. Steps 3 to 6 run as root in the
+    (`docker network connect`) acts on the host's Docker; it is left out for a container on
+    the network already and for one on the host's network, which reaches the database at
+    127.0.0.1 (its `given.login_entry` must then come from `login_entry(...,
+    host_network=True)`). Steps 3 to 6 run as root in the
     container (`docker exec -u root`). Nothing is run here.
 
     Args:
@@ -622,7 +645,12 @@ def plan_join(container: Container, given: JoinInput) -> Plan:
     steps: list[Step] = []
     notes = list(given.notes)
     network = given.names.network
-    if network in container.networks:
+    if container.host_network:
+        notes.append(
+            f"step 2: {name} runs on the host's network; it reaches the database at 127.0.0.1 "
+            f"without the network {network}"
+        )
+    elif network in container.networks:
         notes.append(f"step 2: {name} is on the network {network} already")
     else:
         steps.append(
@@ -686,10 +714,13 @@ def plan_join(container: Container, given: JoinInput) -> Plan:
             f"step 3a: not installed: {', '.join(missing)}; to install them later, run on the host:"
         )
         notes.extend(f"  {shlex.join(command)}" for command in commands)
+    address = (
+        "127.0.0.1 (the host's port)" if container.host_network else f"{given.names.alias}:5432"
+    )
     steps.append(
         Step(
             "4",
-            f"store the user login for {given.names.alias}:5432 in {name}",
+            f"store the user login for {address} in {name}",
             tuple(_exec(name, "calu", "credential", "set", logins.USER, "--entry", stdin=True)),
             stdin=json.dumps(given.login_entry) + "\n",
         )

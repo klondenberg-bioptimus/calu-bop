@@ -132,7 +132,15 @@ client. Two ways to install it:
   repository>`, `--with-sandbox` (root only: bubblewrap and socat for Claude Code's sandbox,
   and on Ubuntu 23.10 and later the AppArmor profile that lets bubblewrap create user
   namespaces).
-- **Update:** run the script again. **Remove:** `sudo calu uninstall` (or `calu uninstall`
+- **Update:** `sudo calu upgrade` (or `calu upgrade` for your own installation). The script
+  records the repository and the branch it installed from (`--source`, `--ref`; by default
+  `https://github.com/kadeng/calu` at `main`) in Calu's installation, and `calu upgrade`
+  downloads `install.sh` of that branch and runs it with the same options, so a fork stays a
+  fork. `calu upgrade --source URL --ref REF` switches to another one, which is then
+  recorded; `--dry-run` only prints what it would run. An installation made before the
+  record existed takes its repository and branch from uv's `direct_url.json`. A checkout
+  (an editable install) is updated with git instead. Running the script again by hand still
+  works. **Remove:** `sudo calu uninstall` (or `calu uninstall`
   for your own installation) removes Calu, its logins, its state and its local database, and
   keeps the programs the script installed ([remove Calu](#upgrading-and-starting-over)).
 - Without the script: `uv tool install git+https://github.com/kadeng/calu` for your user.
@@ -4139,7 +4147,9 @@ It is not a Calu session, and no checker sees its steps:
 | Approvals | every command and every write waits for your approval (permission mode `manual`). Auto mode and the bypass of permission prompts are locked off for the session; Shift+Tab can still select "accept edits", which approves file edits, never commands |
 | Instructions | only the wizard's: no settings file and no AGENTS.md or CLAUDE.md of the project or of your home (`--setting-sources ""`, measured with Claude Code 2.1.319), and no auto-memory (`CLAUDE_CODE_DISABLE_AUTO_MEMORY`) |
 | Secrets | Claude never asks for, reads or types the calu user password, a key or a sudo password. Every step that needs one (`calu setup`, `calu container join`, `calu keys set`, the server's password, `calu login`) is yours: Claude names the command, you run it in a terminal of your own |
-| Environment | yours, without Calu's checker keys |
+| Sudo | before it starts, the wizard finds out whether Calu's login is root's here and whether your account may use Docker, and tells Claude. Claude then gives each line in the right form, e.g. `sudo calu container join NAME` on a machine where Calu was set up as root |
+| Environment | yours, unfiltered: the approval of every step secures the session |
+| Model access | Claude Code uses your subscription login or `ANTHROPIC_API_KEY` and chooses between them itself. With neither, the wizard asks at its start whether to use AWS Bedrock and on yes sets `CLAUDE_CODE_USE_BEDROCK=1`. Claude Code needs that variable: Bedrock chosen only in its own login flow does not count. `calu wizard --bedrock` sets it without asking; nothing is asked when it is set already |
 
 ### The container commands
 
@@ -4203,24 +4213,31 @@ shell script.
 | Step | What | How |
 |---|---|---|
 | 1 | the database runs and is on the network `calu` | as `calu db up` |
-| 2 | the container joins the network | `docker network connect calu mydev`; skipped when it is on it |
+| 2 | the container joins the network | `docker network connect calu mydev`; skipped when it is on it, and for a container on the host's network (`--network host`), which Docker cannot connect to another network and which reaches the database at 127.0.0.1 as the host does |
 | 3 | Calu is installed in the container, in the host's version | the host downloads `install.sh` of the commit its Calu was installed from and runs it in the container as root (`docker exec`); skipped when `calu --version` in the container names that commit |
 | 3a | Claude Code, socat and bubblewrap | names each missing one and asks; on a yes it runs Claude Code's installer and the container's `apt-get`, `dnf` or `apk`; on a no it prints the commands. `--yes` and `--no-install` answer in advance |
-| 4 | the `user` login for `calu-db:5432` | the host builds the entry, encrypted with your user password, and hands it to `calu credential set user --entry` in the container on standard input: never on a command line, never in a file on the way |
+| 4 | the `user` login for `calu-db:5432` (on the host's network: for 127.0.0.1 and the port the host publishes, 5433 by default) | the host builds the entry, encrypted with your user password, and hands it to `calu credential set user --entry` in the container on standard input: never on a command line, never in a file on the way |
 | 5 | the checker keys | nothing to copy: the container reads them from the database with its login and the user password ([Keys in the database](#keys-in-the-database)). Only a store without a user password gets a copy of the env file, as `/etc/calu/.env`, mode 600 |
 | 6 | a check | `calu doctor` in the container; its report is printed |
 | 7 | a record | a row of the table `containers` (host, name, id, when) |
 
 Besides the network and Calu's own files, `join` installs only what you agreed to in step 3a.
+`calu container status` marks a container as joined by its network, so it does not mark one
+on the host's network.
 
 The installer needs network access in the container (GitHub and PyPI). Without it, step 3
 fails and `join` stops there; install Calu in the container yourself and run `join` again.
-When the host's Calu was installed from a local checkout or as an editable install, it records
-no commit the container can reach; name one:
+The container gets the host's repository at the host's commit, a fork included: both Calus
+use one database and must agree on its schema. A private repository needs git credentials in
+the container. When the host's Calu was installed from a local checkout or as an editable
+install, it records no repository the container can reach; name the one the checkout was
+pushed to, at the commit `calu --version` prints (it must be pushed):
 
 ```bash
-calu container join mydev --calu-ref main --calu-source https://github.com/kadeng/calu
+calu container join mydev --calu-source https://github.com/you/calu --calu-ref <commit>
 ```
+
+After `calu upgrade` on the host, run `join` again: it installs the new commit.
 
 ### Root in the container: two arrangements
 
@@ -4578,6 +4595,7 @@ logins:
 | `calu wizard [REQUEST]` | Claude Code's own UI with Calu's setup skills (containers, configuration); you approve every step ([Calu wizard](#calu-wizard)) |
 | `calu container status\|create\|add-user\|install\|serve` | the steps of a container's setup that use only Docker and ask nothing ([the container commands](#the-container-commands)) |
 | `calu container join NAME`, `calu container list` | join a running dev container to the local database; the joined containers ([In a dev container](#in-a-dev-container)) |
+| `calu upgrade [--source URL] [--ref REF] [--dry-run]` | install Calu again from the repository and branch it was installed from (`sudo calu upgrade` for the root installation) |
 | `calu uninstall [--dry-run]` | remove Calu, its logins, state and local database from this machine (as root: the root installation) |
 
 **For programs**

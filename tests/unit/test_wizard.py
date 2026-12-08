@@ -6,6 +6,7 @@ calu's package as they ship.
 
 import io
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -13,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from calu import cli, plugins, wizard
+from calu.credentials import CredentialStore
 from calu.disguise import COVER
 
 FRONTMATTER = re.compile(
@@ -77,24 +79,150 @@ def test_start_adds_the_variables_against_memory_files_and_hides_the_prompt_text
     assert "Never ask" not in said[0]
 
 
-def test_calu_wizard_leaves_out_calus_checker_keys(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+FOUND = wizard.Privileges(
+    is_root=False, own_login=False, root_place=True, installed_by_root=True, docker=True
+)
+"""The machine of a calu installed and set up as root, used by an account in group docker."""
+
+
+def test_on_a_machine_of_roots_calu_the_login_commands_get_sudo_and_docker_ones_not() -> None:
+    """The case of `sudo calu container join`: the account has no login of its own."""
+    text = wizard.privilege_notes(FOUND)
+    assert "`sudo calu container join NAME`" in text
+    assert "There is no calu login on this machine" in text
+    assert "This account may use Docker without sudo" in text
+    assert "Do not suggest `calu setup` without sudo" in text
+    prompt = wizard.context(Path("/skills"), FOUND)
+    assert prompt.endswith(text) and "On sudo, found at the start:" in prompt
+    assert "sudo" not in wizard.context(Path("/skills"))
+
+
+@pytest.mark.parametrize(
+    ("changes", "says", "never"),
+    [
+        ({"is_root": True}, "need no sudo", "sudo calu"),
+        ({"own_login": True}, "this account's own", "sudo calu"),
+        ({"root_place": False}, "`sudo calu setup --database docker`", "this account's own"),
+        (
+            {"root_place": False, "installed_by_root": False},
+            "without sudo, and calu's commands need no sudo",
+            "sudo calu",
+        ),
+        ({"own_login": True, "docker": False}, "may not use Docker's socket", "sudo calu"),
+        ({"own_login": True, "docker": None}, "was not checked", "sudo calu"),
+    ],
+)
+def test_the_sudo_advice_follows_what_the_start_found(
+    changes: dict[str, object], says: str, never: str
 ) -> None:
-    """A provider key and every name of calu's env file stay out of Claude Code's environment."""
-    env_file = tmp_path / ".env"
-    env_file.write_text("MADE_UP_SECRET=not-a-real-value\n")
-    monkeypatch.setattr(cli, "user_env_file", lambda: env_file)
+    """Each finding gives its own advice and none of the advice of another case."""
+    found = wizard.Privileges(**{**FOUND.__dict__, **changes})  # type: ignore[arg-type]
+    text = wizard.privilege_notes(found)
+    assert says in text and never not in text
+
+
+def test_docker_access_reads_the_local_socket_and_leaves_a_remote_one_unchecked(
+    tmp_path: Path,
+) -> None:
+    """A writable socket file, a missing one, and a TCP `DOCKER_HOST`."""
+    socket = tmp_path / "docker.sock"
+    socket.touch()
+    assert wizard.docker_access({"DOCKER_HOST": f"unix://{socket}"}) is True
+    assert wizard.docker_access({"DOCKER_HOST": f"unix://{tmp_path}/none.sock"}) is False
+    assert wizard.docker_access({"DOCKER_HOST": "tcp://10.0.0.1:2376"}) is None
+
+
+def test_calu_wizard_tells_the_session_whether_sudo_is_needed(
+    monkeypatch: pytest.MonkeyPatch, store: CredentialStore
+) -> None:
+    """An empty store and a trustworthy place file of root: the prompt says sudo. Replaced:
+    `cli._place_or_none` (no file of this machine is read) and `claude_path`. A made-up
+    `ANTHROPIC_API_KEY` keeps the Bedrock question away."""
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "made-up")
     monkeypatch.setattr(cli, "claude_path", lambda configured: "/opt/claude")
-    monkeypatch.setenv("MISTRAL_API_KEY", "made-up")
-    monkeypatch.setenv("MADE_UP_SECRET", "not-a-real-value")
-    monkeypatch.setenv("KEEP_ME", "yes")
+    monkeypatch.setattr(cli, "_place_or_none", lambda: object())
+    monkeypatch.setattr(os, "geteuid", lambda: 1000)
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True, raising=False)
     monkeypatch.setattr(sys.stdout, "isatty", lambda: True, raising=False)
     calls, execute = recorded()
-    cli.cmd_wizard(cli.build_parser().parse_args(["wizard"]), None, execute)  # type: ignore[arg-type]
+    cli.cmd_wizard(cli.build_parser().parse_args(["wizard"]), store, execute)  # type: ignore[arg-type]
+    ((_, args, _),) = calls
+    prompt = args[args.index("--append-system-prompt") + 1]
+    assert "`sudo calu container join NAME`" in prompt
+
+
+@pytest.mark.parametrize(
+    ("environment", "subscription", "asks"),
+    [
+        ({}, False, True),
+        ({}, True, False),
+        ({"ANTHROPIC_API_KEY": "made-up"}, False, False),
+        ({"ANTHROPIC_API_KEY": ""}, False, True),
+        ({"CLAUDE_CODE_USE_BEDROCK": "1"}, False, False),
+    ],
+    ids=["nothing", "subscription", "api-key", "empty-key", "bedrock-set"],
+)
+def test_the_bedrock_question_comes_only_without_subscription_key_or_bedrock(
+    environment: dict[str, str], subscription: bool, asks: bool
+) -> None:
+    """A subscription or a key goes first; Claude Code chooses between them itself."""
+    assert wizard.should_ask_bedrock(environment, subscription) is asks
+
+
+def no_login(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make `cmd_wizard` see no login of Claude Code and start nothing.
+
+    Side effects (through `monkeypatch`): `CLAUDE_CONFIG_DIR` is an empty folder below
+    `tmp_path`, so no credentials file is found; `ANTHROPIC_API_KEY`,
+    `CLAUDE_CODE_OAUTH_TOKEN` and `CLAUDE_CODE_USE_BEDROCK` are unset; `claude_path` names a
+    made-up program; standard input and output count as a terminal.
+
+    Args:
+        tmp_path: The test's directory.
+        monkeypatch: The test's monkeypatch.
+    """
+    (tmp_path / "claude").mkdir()
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
+    for name in ("ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(cli, "claude_path", lambda configured: "/opt/claude")
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True, raising=False)
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True, raising=False)
+
+
+@pytest.mark.parametrize("answer", ["yes", "no"])
+def test_without_a_login_the_wizard_asks_and_sets_bedrock_only_on_yes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store: CredentialStore, answer: str
+) -> None:
+    """The question is asked once; yes adds CLAUDE_CODE_USE_BEDROCK=1, no adds nothing."""
+    no_login(tmp_path, monkeypatch)
+    asked: list[str] = []
+    monkeypatch.setattr(cli, "ask", lambda prompt, default, flag: asked.append(prompt) or answer)
+    calls, execute = recorded()
+    cli.cmd_wizard(cli.build_parser().parse_args(["wizard"]), store, execute)  # type: ignore[arg-type]
     ((_, _, environment),) = calls
-    assert "MISTRAL_API_KEY" not in environment and "MADE_UP_SECRET" not in environment
-    assert environment["KEEP_ME"] == "yes"
+    assert len(asked) == 1 and "Use AWS Bedrock?" in asked[0]
+    assert environment.get("CLAUDE_CODE_USE_BEDROCK") == ("1" if answer == "yes" else None)
+
+
+def test_with_a_key_or_bedrock_flag_nothing_is_asked_and_the_environment_is_not_filtered(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, store: CredentialStore
+) -> None:
+    """A key: no question, no Bedrock. `--bedrock`: no question, Bedrock. Every variable,
+    a checker's provider key included, reaches Claude Code: the manual approval secures the
+    session. All values are made up."""
+    no_login(tmp_path, monkeypatch)
+    monkeypatch.setattr(cli, "ask", lambda *args: pytest.fail("nothing is to be asked"))
+    monkeypatch.setenv("MISTRAL_API_KEY", "made-up")
+    calls, execute = recorded()
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "made-up")
+    cli.cmd_wizard(cli.build_parser().parse_args(["wizard"]), store, execute)  # type: ignore[arg-type]
+    monkeypatch.delenv("ANTHROPIC_API_KEY")
+    cli.cmd_wizard(cli.build_parser().parse_args(["wizard", "--bedrock"]), store, execute)  # type: ignore[arg-type]
+    (_, _, keyed), (_, _, bedrock) = calls
+    assert keyed["ANTHROPIC_API_KEY"] == "made-up" and "CLAUDE_CODE_USE_BEDROCK" not in keyed
+    assert keyed["MISTRAL_API_KEY"] == "made-up"
+    assert bedrock["CLAUDE_CODE_USE_BEDROCK"] == "1"
 
 
 def test_calu_wizard_needs_a_terminal(monkeypatch: pytest.MonkeyPatch) -> None:

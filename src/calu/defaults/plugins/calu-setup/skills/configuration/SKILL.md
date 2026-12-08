@@ -14,6 +14,13 @@ description: Configure calu on this machine - its settings, checkers, rules, key
   `calu project`, `calu keys`): give the person the exact line to run in a terminal of their
   own, explain what it changes, and wait until they say it is done. Do not look into
   `/etc/calu`, `/var/lib/calu`, `~/.config/calu` or `.env` files.
+- **Sudo.** Your system prompt says what `calu wizard` found at its start: whether calu's
+  login is root's. Then every command that uses the login or the database (all of the
+  table below, `calu doctor --keys`, `calu doctor --db`) is `sudo calu ...`; plain
+  `calu doctor` and `--help` are not. Without that note, `calu doctor` says it:
+  "calu runs as root here". "There is no calu login on this machine" means the line lacked
+  `sudo`; never answer it with `calu setup` without sudo, which would create a second
+  database.
 - Find the exact options with `--help` (`calu config --help`, `calu config set --help`); it
   asks nothing. Prefer a setting for one project (`--project NAME`) over a global one.
 
