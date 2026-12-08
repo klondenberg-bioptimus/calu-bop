@@ -3944,6 +3944,13 @@ calu web --sudo              #    the web interface runs as root; it reads and w
   password it requires.
 - Calu refuses `--sudo` when a non-root user can change Calu's files, because that user could
   then run code of their own as root. Step 1 installs Calu so that only root can change it.
+- For the same reason `--user` and `--sudo` refuse to start while another user can change
+  root's AWS files (`$HOME/.aws`, `AWS_CONFIG_FILE`, `AWS_SHARED_CREDENTIALS_FILE`): the
+  checkers read them for their Bedrock credentials, and a `credential_process` named there
+  runs as root. `calu doctor --user NAME` reports it. Give them to root alone:
+  `chown -R root:root ~root/.aws && chmod -R go-rwx ~root/.aws`. The checkers read root's AWS
+  files, SSO token cache included, as root, while everything else of the session is the
+  user's.
 - Your own `calu attach` and `calu start` without `--sudo` log in with the user password you
   type; root's logins stay in `/etc/calu`.
 

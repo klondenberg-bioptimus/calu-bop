@@ -603,11 +603,18 @@ def test_bubblewrap_that_cannot_create_a_namespace_is_reported(
 
 
 def test_the_user_side_of_a_root_calu_is_reported_without_creating_anything(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`calu doctor --user`: the user, its home, the installation and the launcher."""
+    """`calu doctor --user`: the user, its home, the installation, AWS files, the launcher.
+
+    `HOME` points at an empty directory, so the test's own ~/.aws is not looked at.
+    """
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.delenv("AWS_CONFIG_FILE", raising=False)
+    monkeypatch.delenv("AWS_SHARED_CREDENTIALS_FILE", raising=False)
     bare = RunAs(uid=4242, gid=4243, home=str(tmp_path / "claude" / "4242"))
-    user, state, install, _launcher = doctor.user_findings(bare, tmp_path)
+    user, state, install, aws, _launcher = doctor.user_findings(bare, tmp_path)
+    assert aws.ok  # no AWS file at all
     assert user.ok and "uid 4242" in user.detail and "creates at the first run" in user.detail
     assert str(tmp_path / "state" / "4242") in state.detail
     assert not (tmp_path / "state").exists() and not (tmp_path / "claude").exists()
@@ -639,3 +646,22 @@ def test_doctor_reports_the_sandbox_off_recommendation_unless_it_is_met() -> Non
     assert not off.ok and not off.essential and off.advice == SANDBOX_OFF_ADVICE
     (met,) = doctor.sandbox_off_findings(False, LoginProtection(True, None, False))
     assert met.ok and met.detail.startswith("off;")
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="as root the temporary files belong to root")
+def test_roots_aws_files_owned_by_another_user_are_an_essential_finding(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`calu doctor --user` reports a `$HOME/.aws` that is not root's, with the fix.
+
+    `HOME` points at a temporary directory with an empty `.aws/config` of the test's user.
+    """
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.delenv("AWS_CONFIG_FILE", raising=False)
+    monkeypatch.delenv("AWS_SHARED_CREDENTIALS_FILE", raising=False)
+    (tmp_path / "home" / ".aws").mkdir(parents=True)
+    (tmp_path / "home" / ".aws" / "config").write_text("")
+    bare = RunAs(uid=4242, gid=4243, home=str(tmp_path / "claude" / "4242"))
+    aws = doctor.user_findings(bare, tmp_path)[3]
+    assert aws.name == "AWS files" and not aws.ok and aws.essential
+    assert "chown -R root:root" in aws.advice

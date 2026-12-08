@@ -292,3 +292,21 @@ def test_threads_that_are_just_ending_are_waited_for_before_the_switch():
         staying.set()
         stuck.join()
     assert asuser._other_threads(1.0) == []
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="as root the temporary files belong to root")
+def test_as_root_another_user_is_refused_while_roots_aws_files_are_not_roots(monkeypatch, tmp_path):
+    """A credential_process in root's AWS config runs as root: another user must not own it.
+
+    `HOME` points at a temporary directory whose `.aws/config` belongs to the test's user.
+    The refusal comes before `prepare`, so no directory is created.
+    """
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("AWS_CONFIG_FILE", raising=False)
+    monkeypatch.delenv("AWS_SHARED_CREDENTIALS_FILE", raising=False)
+    (tmp_path / ".aws").mkdir()
+    (tmp_path / ".aws" / "config").write_text("[default]\n")
+    with pytest.raises(CliError, match="root's AWS files can be changed by another user"):
+        _run_as(options("--user", "4242"))
+    assert not (tmp_path / "state").exists()

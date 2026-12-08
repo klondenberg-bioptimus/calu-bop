@@ -503,7 +503,8 @@ def resolve_model(model: str | Model) -> str | Model:
     Reads `MISTRAL_BASE_URL` from the environment for "mistral:" models, and `AWS_REGION` and
     `AWS_DEFAULT_REGION` for an EU Bedrock inference profile ("bedrock:eu.anthropic.claude..."),
     which it calls from an EU region when neither is set. For Claude on Bedrock it turns thinking
-    off.
+    off. After `calu.asuser.enter` the Bedrock client reads root's AWS config and credentials
+    with root's file access (`calu.aws_root.client_as_root`); creating it reads the config.
 
     Args:
         model: A Pydantic AI model string (e.g. "mistral:mistral-small-2603") or a `Model`.
@@ -537,13 +538,21 @@ def resolve_model(model: str | Model) -> str | Model:
             from pydantic_ai.models.bedrock import BedrockConverseModel
             from pydantic_ai.providers.bedrock import BedrockProvider
 
+            from calu import asuser, aws_root
+
             settings = ModelSettings(thinking=False)
             regional = os.environ.get("AWS_REGION") or os.environ.get("AWS_DEFAULT_REGION")
-            if name.startswith("eu.") and not regional:
-                # An EU inference profile is called from an EU region; without one in the
-                # environment the call would go to the SDK's default region and fail there.
-                region = BedrockProvider(region_name=BEDROCK_EU_REGION)
-                return BedrockConverseModel(name, provider=region, settings=settings)
+            # An EU inference profile is called from an EU region; without one in the
+            # environment the call would go to the SDK's default region and fail there.
+            region = BEDROCK_EU_REGION if name.startswith("eu.") and not regional else None
+            if asuser.active() is not None:
+                # calu works as another user: root's AWS files are read as root (aws_root).
+                client = aws_root.client_as_root("bedrock-runtime", region)
+                provider = BedrockProvider(bedrock_client=client)
+                return BedrockConverseModel(name, provider=provider, settings=settings)
+            if region is not None:
+                provider = BedrockProvider(region_name=region)
+                return BedrockConverseModel(name, provider=provider, settings=settings)
             return BedrockConverseModel(name, settings=settings)
     except Exception as exc:
         log.warning(

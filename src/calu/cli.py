@@ -85,6 +85,7 @@ import psycopg
 from calu import (
     admin,
     asuser,
+    aws_root,
     container_tools,
     containers,
     doctor,
@@ -2947,22 +2948,25 @@ def _run_as(args: argparse.Namespace, prepare: bool = True) -> RunAs | None:
 
         calu is root, no --user     ──► refused: Claude Code never runs as root by accident
         calu is root, --user root   ──► None: one user, as without the option
-        calu is root, --user X      ──► X; its directories are prepared (`calu.asuser.prepare`)
+        calu is root, --user X      ──► X; its directories are prepared (`calu.asuser.prepare`),
+                                        refused while root's AWS files can be changed by
+                                        another user (`calu.aws_root.unsafe_aws_files`)
         calu is not root, --user X  ──► refused, unless X is the user calu runs as (None)
         calu is not root, --sudo    ──► calu runs again as root through sudo, with --user
                                         <the invoking user> (`_run_again_through_sudo`)
 
     Args:
         args: Parsed arguments (`user`, `sudo`, `from_sudo`).
-        prepare: Create the user's directories; False for a command that only reports
-            (`calu doctor`).
+        prepare: Create the user's directories and check root's AWS files; False for a
+            command that only reports (`calu doctor`).
 
     Returns:
         The user to switch to, or None to run everything as calu's own user.
 
     Raises:
-        CliError: In the refused cases, if the user or its directories cannot be used, and
-            if `--sudo` cannot run calu again.
+        CliError: In the refused cases, if the user or its directories cannot be used, if
+            root's AWS files can be changed by another user, and if `--sudo` cannot run calu
+            again.
     """
     root = os.geteuid() == 0
     if args.sudo and not root:
@@ -2990,6 +2994,9 @@ def _run_as(args: argparse.Namespace, prepare: bool = True) -> RunAs | None:
                 "--user needs calu to run as root: only root can start Claude Code as another user"
             )
         if prepare:
+            unsafe = aws_root.unsafe_aws_files(os.environ, Path(os.path.expanduser("~")))
+            if unsafe:
+                raise CliError(aws_root.unsafe_aws_message(unsafe))
             asuser.prepare(run_as)
     except asuser.UserError as exc:
         raise CliError(str(exc)) from exc

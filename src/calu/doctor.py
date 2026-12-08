@@ -39,7 +39,7 @@ from typing import Any
 
 from dotenv import dotenv_values
 
-from calu import __version__, admin, asuser, launch, logins, preflight
+from calu import __version__, admin, asuser, aws_root, launch, logins, preflight
 from calu.changes import default_root
 from calu.config import PROVIDER_KEYS_BY_PREFIX, SETTINGS_KEY, Config, user_env_file
 from calu.credentials import CredentialStore
@@ -511,7 +511,8 @@ def user_findings(run_as: RunAs, state_root: Path = asuser.STATE_ROOT) -> list[F
 
     Returns:
         Findings for the user and its home directory, for calu's installation (only root may
-        be able to change what runs as root) and for the launcher `calu-claude`. The state
+        be able to change what runs as root), for root's AWS files in `$HOME/.aws` (the
+        same rule; `calu.aws_root.unsafe_aws_files`) and for the launcher `calu-claude`. The state
         directory of the user is named, not created.
     """
     who = run_as.user or f"uid {run_as.uid}"
@@ -551,6 +552,18 @@ def user_findings(run_as: RunAs, state_root: Path = asuser.STATE_ROOT) -> list[F
         "calu as root must not run code another user can edit, and `--sudo` refuses it. "
         f"Install calu for root: {asuser.INSTALL_HINT}",
     )
+    unsafe_aws = aws_root.unsafe_aws_files(os.environ, Path(os.path.expanduser("~")))
+    aws = Finding(
+        "AWS files",
+        not unsafe_aws,
+        "only root can change them (or there are none)"
+        if not unsafe_aws
+        else "can be changed without root: " + "; ".join(unsafe_aws[:2]),
+        "calu as root reads root's ~/.aws for the checkers' Bedrock credentials, and a "
+        "credential_process there runs as root; `--user` and `--sudo` refuse to start. Fix: "
+        "chown -R root:root ~root/.aws && chmod -R go-rwx ~root/.aws",
+        essential=True,
+    )
     try:
         launcher: Finding = Finding("launcher", True, str(launch.launcher_path()))
     except launch.LaunchError as exc:
@@ -565,6 +578,7 @@ def user_findings(run_as: RunAs, state_root: Path = asuser.STATE_ROOT) -> list[F
         user,
         Finding("state directory", True, f"{state} (snapshots; created at the first run)"),
         install,
+        aws,
         launcher,
     ]
 
