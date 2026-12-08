@@ -8,7 +8,8 @@
 #
 # Options (after `bash -s --`, e.g. `... | sudo bash -s -- --with-sandbox`):
 #   --ref REF        install this branch, tag or commit of calu (default: main)
-#   --source URL     install from this git repository (default: the GitHub repository)
+#   --source URL     install from this git repository (default: the GitHub repository; run
+#                    from a checkout without --source and --ref, the script asks, step 1a)
 #   --with-sandbox   also install bubblewrap and socat for Claude Code's sandbox (root only)
 #   --help           print this text
 #
@@ -16,6 +17,11 @@
 #   1. check_system     Linux only; reads the options
 #   2. need_tools       as root: installs curl and git with apt, dnf or zypper if missing
 #                       (as a user: stops and names them if missing)
+#   1a. choose_source   without --source and --ref: run from a git checkout
+#                       (`bash ./install.sh`), it asks whether to install from the checkout's
+#                       origin at the current branch (the default), from the checkout itself,
+#                       or from the default repository. Read from a pipe, it cannot tell
+#                       where it came from: it takes the default and says so
 #   3. get_uv           uses the `uv` on PATH (as a user), or downloads uv UV_VERSION from
 #                       its GitHub release and checks the archive's SHA-256 against the value
 #                       written below before anything of it runs
@@ -96,15 +102,16 @@ install_packages() {
     fi
 }
 
-# Step 1. Arguments: the script's arguments. Sets REF, SOURCE and SANDBOX. Prints the usage and
-# exits on --help; fails on an unknown option, a bad --ref, a --source that is empty, starts
-# with "-" or holds white space, a system that is not Linux, or --with-sandbox without root.
+# Step 1. Arguments: the script's arguments. Sets REF, SOURCE, SANDBOX and GIVEN (1 when
+# --source or --ref was given, else 0). Prints the usage and exits on --help; fails on an
+# unknown option, a bad --ref, a --source that is empty, starts with "-" or holds white space,
+# a system that is not Linux, or --with-sandbox without root.
 check_system() {
-    REF="main" SOURCE="$CALU_SOURCE_DEFAULT" SANDBOX=0
+    REF="main" SOURCE="$CALU_SOURCE_DEFAULT" SANDBOX=0 GIVEN=0
     while [ $# -gt 0 ]; do
         case "$1" in
-            --ref) [ $# -ge 2 ] || fail "--ref needs a value"; REF="$2"; shift 2 ;;
-            --source) [ $# -ge 2 ] || fail "--source needs a value"; SOURCE="$2"; shift 2 ;;
+            --ref) [ $# -ge 2 ] || fail "--ref needs a value"; REF="$2"; GIVEN=1; shift 2 ;;
+            --source) [ $# -ge 2 ] || fail "--source needs a value"; SOURCE="$2"; GIVEN=1; shift 2 ;;
             --with-sandbox) SANDBOX=1; shift ;;
             -h|--help) usage; exit 0 ;;
             *) usage; fail "unknown option: $1" ;;
@@ -130,6 +137,89 @@ need_tools() {
         say "installing git"
         install_packages git
     fi
+}
+
+# Runs git in the checkout CHECKOUT. safe.directory names that checkout only, in git's
+# environment config: as root, git otherwise refuses a checkout another user owns.
+checkout_git() {
+    GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$CHECKOUT" \
+        git -C "$CHECKOUT" "$@"
+}
+
+# Prints a GitHub URL of the SSH forms (git@github.com:o/r.git, ssh://git@github.com/o/r.git) as
+# https://github.com/o/r: root has no SSH key, and `calu upgrade` downloads over https. Other
+# URLs are printed as they are.
+https_url() {
+    case "$1" in
+        git@github.com:*) printf 'https://github.com/%s\n' "${1#git@github.com:}" | sed 's/\.git$//' ;;
+        ssh://git@github.com/*) printf 'https://github.com/%s\n' "${1#ssh://git@github.com/}" | sed 's/\.git$//' ;;
+        *) printf '%s\n' "$1" ;;
+    esac
+}
+
+# Step 1a. Only when neither --source nor --ref was given. Argument: the script's path ("" when
+# it was read from a pipe, which cannot tell where it came from: then the default stays and a
+# warning says so). For a script inside a git checkout it asks on the terminal where to install
+# from, and sets SOURCE and REF:
+#   1  origin's URL (SSH forms as https) at the current branch (detached: the commit); the
+#      default, and the answer without a terminal or with CALU_INSTALL_NONINTERACTIVE
+#   2  the checkout itself (file://) at its HEAD commit, unpushed commits included; it also
+#      exports the safe.directory of `checkout_git`, so that uv's clone may read it as root
+#   3  CALU_SOURCE_DEFAULT at main
+# Without an origin, 1 is not offered and 2 is the default. Fails on another answer, or on an
+# origin URL or a branch name that step 1 would refuse.
+choose_source() {
+    [ "$GIVEN" -eq 0 ] || return 0
+    local script="$1" pipe_note
+    pipe_note="installing from $CALU_SOURCE_DEFAULT at main, the default. A script read from a pipe cannot tell where it came from: for a fork, pass --source <its URL> (... | bash -s -- --source URL), or run the fork's install.sh from its checkout"
+    if [ -z "$script" ] || [ ! -f "$script" ]; then
+        say "$pipe_note"
+        return 0
+    fi
+    CHECKOUT="$(cd "$(dirname "$script")" && pwd)"
+    local top
+    if ! top="$(checkout_git rev-parse --show-toplevel 2>/dev/null)"; then
+        say "installing from $CALU_SOURCE_DEFAULT at main, the default ($script is in no git checkout)"
+        return 0
+    fi
+    CHECKOUT="$top"
+    local origin branch head ref ahead pushed default answer
+    origin="$(https_url "$(checkout_git remote get-url origin 2>/dev/null || true)")"
+    branch="$(checkout_git symbolic-ref -q --short HEAD || true)"
+    head="$(checkout_git rev-parse HEAD)"
+    ref="${branch:-$head}"
+    if ahead="$(checkout_git rev-list --count '@{u}..HEAD' 2>/dev/null)"; then
+        if [ "$ahead" -eq 0 ]; then pushed="everything pushed"; else pushed="$ahead commit(s) not pushed are left out"; fi
+    else
+        pushed="not known whether it is pushed (no upstream branch)"
+    fi
+    {
+        printf '\nThis script runs from the git checkout %s. Install calu from:\n' "$CHECKOUT"
+        if [ -n "$origin" ]; then
+            printf '  1) %s at %s (%s); recorded, so `calu upgrade` and containers follow it\n' "$origin" "$ref" "$pushed"
+        fi
+        printf '  2) this checkout at its commit %s (unpushed commits included, uncommitted changes not); `calu upgrade` and containers cannot reach it\n' "$head"
+        printf '  3) %s at main\n' "$CALU_SOURCE_DEFAULT"
+    } >&2
+    if [ -n "$origin" ]; then default=1; else default=2; fi
+    if [ -n "${CALU_INSTALL_NONINTERACTIVE:-}" ] || ! { : </dev/tty; } 2>/dev/null; then
+        answer="$default"
+        say "no question asked (no terminal, or CALU_INSTALL_NONINTERACTIVE): taking $answer"
+    else
+        printf 'Choice [%s]: ' "$default" >/dev/tty
+        read -r answer </dev/tty || answer=""
+        answer="${answer:-$default}"
+    fi
+    case "$answer" in
+        1) [ -n "$origin" ] || fail "the checkout has no origin; choose 2 or 3"
+           SOURCE="$origin" REF="$ref" ;;
+        2) SOURCE="file://$CHECKOUT" REF="$head"
+           export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$CHECKOUT" ;;
+        3) SOURCE="$CALU_SOURCE_DEFAULT" REF="main" ;;
+        *) fail "no such choice: '$answer'" ;;
+    esac
+    case "$REF" in *[!A-Za-z0-9._/-]*|-*|"") fail "the branch '$REF' is no name --ref takes; pass --ref" ;; esac
+    case "$SOURCE" in *[[:space:]]*|-*|"") fail "the origin URL '$SOURCE' is no URL --source takes; pass --source" ;; esac
 }
 
 # Step 3. Sets UV to the uv program to use. As a user, takes the uv on PATH if there is one.
@@ -305,6 +395,7 @@ offer_setup() {
 main() {
     check_system "$@"
     need_tools
+    choose_source "${BASH_SOURCE[0]:-}"
     get_uv
     install_calu
     record_source

@@ -132,6 +132,13 @@ client. Two ways to install it:
   repository>`, `--with-sandbox` (root only: bubblewrap and socat for Claude Code's sandbox,
   and on Ubuntu 23.10 and later the AppArmor profile that lets bubblewrap create user
   namespaces).
+- **A fork.** A script read from a pipe cannot tell which repository it came from, so the
+  one-liner installs `https://github.com/kadeng/calu` unless you pass `--source`
+  (`... | sudo bash -s -- --source https://github.com/you/calu`), and says so. Run from a
+  checkout instead (`sudo bash ./install.sh`), the script asks where to install from: the
+  checkout's `origin` at the current branch (the default, also without a terminal), the
+  checkout itself at its commit (unpushed commits included; `calu upgrade` and containers
+  cannot reach that), or the default repository. With `--source` or `--ref` it asks nothing.
 - **Update:** `sudo calu upgrade` (or `calu upgrade` for your own installation). The script
   records the repository and the branch it installed from (`--source`, `--ref`; by default
   `https://github.com/kadeng/calu` at `main`) in Calu's installation, and `calu upgrade`

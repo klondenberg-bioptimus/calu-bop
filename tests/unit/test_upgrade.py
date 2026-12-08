@@ -48,6 +48,100 @@ def record_with_install_sh(tmp_path: Path, *options: str) -> subprocess.Complete
     )
 
 
+def choose_with_install_sh(script: str, *options: str) -> subprocess.CompletedProcess[str]:
+    """Run `check_system` and `choose_source` of `install.sh` without a terminal.
+
+    Side effects: runs bash with the script's functions (its last line, `main "$@"`, is left
+    out, so nothing is installed), `CALU_INSTALL_NONINTERACTIVE` set and no standard input; it
+    runs git in the checkout around `script` and prints `SOURCE REF` at the end.
+
+    Args:
+        script: The path `choose_source` gets ("" for a script read from a pipe).
+        *options: The script's options.
+
+    Returns:
+        The finished bash process.
+    """
+    functions = SCRIPT.read_text().replace('\nmain "$@"\n', "\n")
+    body = f'{functions}\ncheck_system "$@"\nchoose_source "{script}"\necho "$SOURCE $REF"\n'
+    return subprocess.run(
+        ["bash", "-c", body, "install.sh", *options],
+        capture_output=True,
+        text=True,
+        check=False,
+        stdin=subprocess.DEVNULL,
+        env={**os.environ, "CALU_INSTALL_NONINTERACTIVE": "1"},
+    )
+
+
+def checkout(tmp_path: Path, origin: str | None) -> Path:
+    """Create a git checkout with one commit on the branch `feature/x` and an `install.sh`.
+
+    Side effects: runs git below `tmp_path` (`git init`, a commit with a made-up author, and
+    `git remote add origin` when `origin` is given).
+
+    Args:
+        tmp_path: The test's directory.
+        origin: The origin URL, or None for none.
+
+    Returns:
+        The path of the checkout's `install.sh`.
+    """
+    repo = tmp_path / "fork"
+    repo.mkdir()
+    script = repo / "install.sh"
+    script.write_text("#!/usr/bin/env bash\n")
+
+    def git(*args: str) -> None:
+        """Run git in the checkout, failing the test on an error."""
+        subprocess.run(
+            ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args],
+            cwd=repo,
+            check=True,
+            capture_output=True,
+        )
+
+    git("init", "-q", "-b", "feature/x")
+    git("add", "install.sh")
+    git("commit", "-q", "-m", "x")
+    if origin is not None:
+        git("remote", "add", "origin", origin)
+    return script
+
+
+def test_install_sh_from_a_checkout_takes_its_origin_at_the_current_branch(
+    tmp_path: Path,
+) -> None:
+    """Without a terminal the first choice is taken; an SSH origin becomes https."""
+    script = checkout(tmp_path, "git@github.com:someone/calu-fork.git")
+    done = choose_with_install_sh(str(script))
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.split() == [FORK, "feature/x"]
+    assert "1) https://github.com/someone/calu-fork at feature/x" in done.stderr
+    assert "no upstream branch" in done.stderr
+
+
+def test_install_sh_from_a_checkout_without_origin_takes_the_checkout(tmp_path: Path) -> None:
+    """The checkout itself at its HEAD commit, as file://."""
+    script = checkout(tmp_path, None)
+    done = choose_with_install_sh(str(script))
+    assert done.returncode == 0, done.stderr
+    source, ref = done.stdout.split()
+    assert source == f"file://{script.parent}" and len(ref) == 40
+    assert "1)" not in done.stderr
+
+
+def test_install_sh_asks_nothing_with_a_source_and_warns_when_piped(tmp_path: Path) -> None:
+    """--source given: the checkout is not looked at. Read from a pipe: the default, said."""
+    script = checkout(tmp_path, FORK)
+    given = choose_with_install_sh(str(script), "--source", "https://github.com/a/b")
+    assert given.stdout.split() == ["https://github.com/a/b", "main"]
+    assert "This script runs from" not in given.stderr
+    piped = choose_with_install_sh("")
+    assert piped.stdout.split() == [upgrade.DEFAULT_SOURCE, "main"]
+    assert "cannot tell where it came from" in piped.stderr
+
+
 @pytest.mark.skipif(os.geteuid() == 0, reason="the record step as a user")
 def test_install_sh_records_the_source_and_ref_it_installed(tmp_path: Path) -> None:
     """The default, and a fork at a branch; a source with white space is refused."""
