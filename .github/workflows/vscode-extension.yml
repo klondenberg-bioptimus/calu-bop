@@ -1,0 +1,94 @@
+# Build the VSCode extension as calu.vsix and make it downloadable.
+#
+# Every run that builds it type-checks the extension, runs its unit tests, packages calu.vsix
+# and keeps it as the run's artifact `calu-vsix` (Actions tab -> the run -> Artifacts; GitHub
+# serves it as a zip and only to signed-in users).
+#
+# A push to `main` also puts calu.vsix on the pre-release `vscode-extension-latest`, replacing
+# the file there, and moves that tag to the pushed commit. The newest build of `main` therefore
+# always has the same address, which needs no sign-in:
+#
+#   https://github.com/OWNER/REPOSITORY/releases/download/vscode-extension-latest/calu.vsix
+#
+# The pre-release is never marked as the repository's latest release.
+#
+# release.yml calls this workflow (`workflow_call`) for a version tag and attaches the artifact
+# to the tag's draft release. In a called workflow `github.ref` is the caller's tag, so the
+# pre-release job does not run then.
+#
+# Install the file with: code --install-extension calu.vsix
+name: vscode-extension
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "extensions/vscode/**"
+      - "src/calu/protocol/**"
+      - ".github/workflows/vscode-extension.yml"
+  pull_request:
+    paths:
+      - "extensions/vscode/**"
+      - "src/calu/protocol/**"
+      - ".github/workflows/vscode-extension.yml"
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build calu.vsix
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: extensions/vscode
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7
+        with:
+          # The Azure packages that @vscode/vsce depends on require Node 22 or later.
+          node-version: "22"
+      - run: npm ci --no-audit --no-fund
+      - run: npm run test:unit
+      # `package` runs `vscode:prepublish`: the type check and the production build.
+      - run: npm run package
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        with:
+          name: calu-vsix
+          path: extensions/vscode/calu.vsix
+          if-no-files-found: error
+
+  latest:
+    name: put calu.vsix on the pre-release vscode-extension-latest
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    # Two pushes in a row must not move the tag and upload the file in an interleaved order.
+    concurrency:
+      group: vscode-extension-latest
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: vscode-extension-latest
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4
+        with:
+          name: calu-vsix
+          path: upload
+      - name: create the pre-release or move its tag to this commit
+        run: |
+          set -euo pipefail
+          notes="The VSCode extension built from ${GITHUB_SHA} on main. Replaced by every push to main that changes the extension. Install it with: code --install-extension calu.vsix"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh api -X PATCH "repos/$GH_REPO/git/refs/tags/$TAG" -f sha="$GITHUB_SHA" -F force=true >/dev/null
+            gh release edit "$TAG" --prerelease --latest=false --notes "$notes"
+          else
+            gh release create "$TAG" --target "$GITHUB_SHA" --prerelease --latest=false \
+              --title "VSCode extension (latest build of main)" --notes "$notes"
+          fi
+      - run: gh release upload "$TAG" upload/calu.vsix --clobber

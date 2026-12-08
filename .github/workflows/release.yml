@@ -12,7 +12,8 @@
 # Until the environment exists the `publish` job cannot run. A tag therefore builds the wheel,
 # builds and runs the single-file binary for x86_64 and arm64, and puts both binaries on a
 # **draft** GitHub release (the `binaries` job, which needs no setup beyond the token every run
-# has) -- so the binaries ship even while the wheel cannot. A draft, because nobody should
+# has) -- so the binaries ship even while the wheel cannot. The same draft gets calu.vsix, the
+# VSCode extension, which the `vsix` job builds with vscode-extension.yml. A draft, because nobody should
 # publish a release by pushing a tag alone; a person opens it and presses publish.
 #
 # A manual run from the Actions tab (`workflow_dispatch`) builds and verifies everything and
@@ -94,9 +95,18 @@ jobs:
           name: calu-linux-${{ matrix.arch }}
           path: dist-binary/calu
 
+  vsix:
+    name: the VSCode extension
+    uses: ./.github/workflows/vscode-extension.yml
+    # The called workflow has a job that writes to a pre-release on a push to `main`. It does
+    # not run here, but GitHub checks its permissions against this ceiling before the start.
+    # The build job gets `contents: read` from the called workflow's own top level.
+    permissions:
+      contents: write
+
   binaries:
-    name: attach the binaries to the release
-    needs: binary
+    name: attach the binaries and the VSCode extension to the release
+    needs: [binary, vsix]
     # A tag only. `gh release` needs nothing but the token every run already has, so this works
     # without the PyPI setup the next job waits for: a tag publishes the binaries even while
     # the wheel cannot be published yet (agent/records/PLAN.md Q15).
@@ -109,7 +119,12 @@ jobs:
         with:
           pattern: calu-linux-*
           path: binaries
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4
+        with:
+          name: calu-vsix
+          path: vsix
       - name: name each binary after its architecture
+
         run: |
           set -euo pipefail
           mkdir -p upload
@@ -117,6 +132,7 @@ jobs:
             architecture="${directory##*/calu-linux-}"
             install -m 0755 "$directory/calu" "upload/calu-linux-$architecture"
           done
+          install -m 0644 vsix/calu.vsix upload/calu.vsix
           ls -l upload
       - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65  # v2
         with:

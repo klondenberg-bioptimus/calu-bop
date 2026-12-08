@@ -40,6 +40,7 @@ READMEs). This file stays at the top level, where every agent looks first.
 | `scripts/wsl-test.sh` | Format check, lint, type check and tests in WSL |
 | `scripts/db-tests.sh` | The database layer (`uv run pytest -m 'db and not live and not browser'`, extra pytest arguments passed on); the form a sandboxed Calu session can run outside the sandbox (DOCUMENTATION.md, "Developing Calu inside Calu") |
 | `.github/workflows/checks.yml` | CI: the same checks, the database and browser layers, and the installed wheel |
+| `.github/workflows/vscode-extension.yml` | Builds and tests the VSCode extension as `calu.vsix` (artifact `calu-vsix`); a push to `main` replaces the file on the pre-release `vscode-extension-latest`; `release.yml` calls it and attaches the file to a tag's draft release |
 | `.github/workflows/release.yml` | Builds the wheel for a `v*` tag and publishes it to PyPI; needs a one-time PyPI and environment setup, described at the top of the file |
 | `scripts/manual/` | Scripts that `docs/TESTING.md` tells a person to run by hand against the real `claude`: `smoke_session.py`, `smoke_serve.py`, `smoke_privileged.sh`, `acp_host.py`, `hook_timeout.py`, `settings_widen.sh`, `probe.sh`, `get-socat.sh`, `run_builtin_cases.py`, and the worktree runs (`worktrees.sh`, `worktrees.py`, `worktrees_l.sh` with its `worktrees_probe.py` and `worktrees_leakcheck.py`). The experiments that only measured something were removed from `main` on 2026-11-28; their scripts are in the branch `archive/spikes`, their results in `agent/records/notes/spike-results.md` |
 

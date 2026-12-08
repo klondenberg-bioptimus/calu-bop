@@ -210,11 +210,15 @@ cd ~/projects/shop && calu project add . --name shop
 
 ### Step 5 (optional): the IDE extensions
 
-- **VSCode** (1.106 or newer): not on the marketplace yet. Build the file and install it with
-  "Extensions: Install from VSIX…":
+- **VSCode** (1.106 or newer): not on the marketplace yet. Download the file or build it, then
+  install it with "Extensions: Install from VSIX…" or `code --install-extension calu.vsix`.
+  CI builds it from every change to `main` and puts it on the pre-release
+  `vscode-extension-latest` (`.github/workflows/vscode-extension.yml`); the draft release of a
+  version tag has it too:
 
   ```bash
-  cd extensions/vscode && npm ci && npm run package   # writes calu.vsix (Node 22 or newer)
+  curl -LO https://github.com/kadeng/calu/releases/download/vscode-extension-latest/calu.vsix
+  cd extensions/vscode && npm ci && npm run package   # or build it: writes calu.vsix (Node 22 or newer)
   ```
 
   With Remote-SSH, WSL or a dev container, install it on the remote side: the extension runs

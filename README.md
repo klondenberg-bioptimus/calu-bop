@@ -551,7 +551,14 @@ while your're away from your computer. Not manually tested yet.
 - A [PyCharm plugin](extensions/jetbrains) exists but is not properly tested yet.
 - The command `calu acp` connects ACP editors such as Zed and Neovim. Experimental, not recommended for use.
 
-The VSCode extension is not on a marketplace yet, so you build it yourself:
+The VSCode extension is not on a marketplace yet. CI builds it from every change to `main`
+and puts it on the pre-release `vscode-extension-latest`, and a version's release has it too:
+
+```bash
+curl -LO https://github.com/kadeng/calu/releases/download/vscode-extension-latest/calu.vsix
+```
+
+You can also build it yourself:
 
 ```bash
 git clone https://github.com/kadeng/calu && cd calu/extensions/vscode
