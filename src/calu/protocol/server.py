@@ -112,6 +112,7 @@ from calu.protocol.messages import (
     SessionState,
     SideAskParams,
     SideAskResult,
+    SpectatorHoldParams,
     StatusbarSetParams,
 )
 from calu.session import Session, SessionError
@@ -128,6 +129,7 @@ CONTROL_METHODS = frozenset(
         "side.ask",
         "usage.get",
         "usage.panel",
+        "spectator.hold",
     }
 )
 """Requests that are handled next to a running request of the same client."""
@@ -1062,6 +1064,7 @@ class Client:
 
             read loop ends ──► event subscription ends, push tasks are cancelled
                            ──► the requests already read are served to their end, in order
+                           ──► the client's spectator hold is released (`calu.spectator`)
                            ──► serve returns
 
         So a `session.start` or `session.stop` whose client went away is completed by the
@@ -1073,22 +1076,29 @@ class Client:
         disconnected (`_initialize_deadline`).
         """
         queue_in, queue_out = anyio.create_memory_object_stream[str](REQUEST_BACKLOG)
-        async with queue_out, anyio.create_task_group() as requests:
-            requests.start_soon(self._work, queue_out)
-            try:
-                async with anyio.create_task_group() as pushes, queue_in:
-                    self._tasks = pushes
-                    pushes.start_soon(self._initialize_deadline)
-                    try:
-                        await self._read(requests, queue_in)
-                    finally:
-                        self._tasks = None
-                        self.close()
-                        pushes.cancel_scope.cancel()
-            except Exception:
-                # The connection is of no use any more, but what the client asked for before
-                # is still served: leaving this block normally lets `requests` finish.
-                log.exception("reading from client %r failed", self.name or "unknown")
+        try:
+            async with queue_out, anyio.create_task_group() as requests:
+                requests.start_soon(self._work, queue_out)
+                try:
+                    async with anyio.create_task_group() as pushes, queue_in:
+                        self._tasks = pushes
+                        pushes.start_soon(self._initialize_deadline)
+                        try:
+                            await self._read(requests, queue_in)
+                        finally:
+                            self._tasks = None
+                            self.close()
+                            pushes.cancel_scope.cancel()
+                except Exception:
+                    # The connection is of no use any more, but what the client asked for
+                    # before is still served: leaving this block normally lets `requests`
+                    # finish.
+                    log.exception("reading from client %r failed", self.name or "unknown")
+        finally:
+            # After the last request of this client was served, so that a `spectator.hold`
+            # read before the disconnect cannot outlive the connection (`calu.spectator`).
+            with anyio.CancelScope(shield=True):
+                await self.server.session.spectator.release(self)
 
     async def _initialize_deadline(self) -> None:
         """Close the connection if the client has not completed `initialize` in time.
@@ -1377,6 +1387,10 @@ class Client:
                 return await session.set_pause(
                     params.paused, params.minutes, client=self.name or "unknown"
                 )
+            case "spectator.hold":
+                assert isinstance(params, SpectatorHoldParams)
+                await session.spectator.set(self, params.held, client=self.name or "unknown")
+                return {}
             case "statusbar.set":
                 assert isinstance(params, StatusbarSetParams)
                 return await session.statusbar.set(params.command, client=self.name or "unknown")

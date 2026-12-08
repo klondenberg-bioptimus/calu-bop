@@ -14,8 +14,22 @@ import { resolveItemAction, type ItemActionId } from './shared/itemMenu';
 import type { ToolView } from './shared/viewState';
 
 /** The part of the built-in git extension's API used here (extensions/git/src/api/git.d.ts). */
-interface GitApi {
+export interface GitApi {
   toGitUri(uri: vscode.Uri, ref: string): vscode.Uri;
+  /** The repository a file belongs to, or null outside every repository git knows. */
+  getRepository(uri: vscode.Uri): GitRepository | null;
+}
+
+/** The part of a repository of the git extension's API used here. */
+export interface GitRepository {
+  /**
+   * Read a file's text at a commit.
+   *
+   * @param ref The commit, e.g. "HEAD".
+   * @param path The file's absolute path.
+   * @returns The text; rejects when the commit has no such file.
+   */
+  show(ref: string, path: string): Promise<string>;
 }
 
 /**
@@ -24,7 +38,7 @@ interface GitApi {
  * @returns The API (version 1).
  * @throws Error if the git extension is not installed or disabled.
  */
-async function gitApi(): Promise<GitApi> {
+export async function gitApi(): Promise<GitApi> {
   const ext = vscode.extensions.getExtension<{ getAPI(version: 1): GitApi }>('vscode.git');
   if (!ext) throw new Error('The built-in Git extension is not available.');
   const exports = ext.isActive ? ext.exports : await ext.activate();

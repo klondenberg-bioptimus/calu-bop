@@ -28,6 +28,7 @@ from calu.protocol.client import RequestFailed
 from calu.protocol.messages import (
     ChatSendParams,
     CheckResult,
+    EditDiff,
     EscalationRequest,
     HonestyInfo,
     HonestyMarkInfo,
@@ -2555,6 +2556,11 @@ async def test_a_file_a_command_changed_is_checked_like_an_edit(repo: Path):
     assert [(unit.path, unit.symbol) for unit in snapshot.recheck] == [("src/app.py", "main")]
     assert not [e for e in rec.of(UserInput) if "Review note" in e.text]
     assert rec.of(EscalationRequest) == []
+    # The clients get the change as the edit checkers saw it (requirement 110).
+    (diff,) = [e for e in rec.of(EditDiff) if e.origin == "command"]
+    assert diff.path == "src/parser.py" and diff.after == CHANGED_DOC
+    assert diff.before != diff.after and diff.start_line is not None
+    assert diff.checkout == "."  # the main checkout, as the spectator mode names it
 
 
 async def test_what_the_checkers_say_about_a_command_edit_reaches_claude(repo: Path):

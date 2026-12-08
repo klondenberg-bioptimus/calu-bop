@@ -477,12 +477,17 @@ export interface ConversationSettingsInfo {
  * Before/after content of a file edit, for a diff view.
  *
  * Sent when the edit is checked, which may be before the matching `tool.use` event arrives.
+ * Also sent for a file a shell command changed, when the edit checkers get that change
+ * (`origin` "command"): then `tool_use_id` is the command's, and one command may send one
+ * event per file it changed, so a client keys these by `tool_use_id` and `path`.
  */
 export interface EditDiff {
   after: string;
   agent_id?: string | null;
   before: string;
+  checkout?: string | null;
   end_line?: number | null;
+  origin?: "edit" | "command";
   path: string;
   seq?: number;
   start_line?: number | null;
@@ -1449,6 +1454,18 @@ export interface SideAskResult {
   answer: string;
 }
 /**
+ * `spectator.hold`: hold or release the session's approved checked calls for a spectator.
+ *
+ * The VSCode extension's spectator mode (requirement 110) shows the agents' diffs one after
+ * the other. When too many wait to be shown, it holds the session: an approved tool call
+ * that needed a check then waits after the user's pause, until no client holds any more,
+ * the client disconnects, or the PreToolUse hook's time is used up (`calu.spectator`).
+ * Each connection holds at most once; `held: false` releases its hold. Result: `{}`.
+ */
+export interface SpectatorHoldParams {
+  held: boolean;
+}
+/**
  * `statusbar.set`: switch the session's status bar on or off, or change it.
  *
  * The status bar is a side question (`side.ask`) that the session asks on a schedule, with a
@@ -1661,6 +1678,7 @@ export interface RequestParams {
   'session.stop': EmptyParams;
   'shutdown': EmptyParams;
   'side.ask': SideAskParams;
+  'spectator.hold': SpectatorHoldParams;
   'state.get': EmptyParams;
   'statusbar.set': StatusbarSetParams;
   'usage.get': EmptyParams;

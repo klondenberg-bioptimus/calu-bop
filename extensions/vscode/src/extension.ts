@@ -11,6 +11,7 @@
  *       │         ├─ HostUi                  VSCode's dialogs, editors, diff views (below)
  *       │         └─ Sessions                host/sessions.ts with VSCode's QuickPick and terminal
  *       ├─ SettingsPanel, CheckerFileSystem, ContextDocuments, DiffStore, Installer
+ *       ├─ Spectator               spectator.ts: the spectator mode, the window's diffs one by one
  *       └─ commands calu.* (package.json); they act on the pane in front (`PaneGroup.front`)
  *
  * The extension starts these processes:
@@ -40,6 +41,7 @@ import type { EditDiff } from './protocol.generated';
 import { QuestionThreads, readQuestionSettings } from './question';
 import { vscodeInput } from './sessions';
 import { SettingsPanel } from './settingsPanel';
+import { Spectator } from './spectator';
 import { CLAUDE_DOCS_URL } from './shared/bootstrap';
 import { statusBarEntry } from './shared/chatModel';
 import { ARC_VIEW_ID, ArcViewProvider } from './arc/arcView';
@@ -77,6 +79,28 @@ export function activate(context: vscode.ExtensionContext): CaluApi {
   const version = String((context.extension.packageJSON as { version?: unknown }).version ?? '0');
   const installer = new Installer(output);
   const diffs = new DiffStore();
+  // The spectator mode (requirement 110): the live edit diffs of every pane, one after the other.
+  const spectator = new Spectator({
+    diffs,
+    folderOf: (key) => group?.panes.find((pane) => pane.key === key)?.folder?.uri,
+    checkouts: () =>
+      (group?.panes ?? [])
+        .filter((pane) => isAttached(pane.chat.state))
+        .map((pane) => ({ pane: pane.key, folder: pane.folder?.name ?? '', worktrees: pane.chat.state.honesty?.worktrees ?? [] })),
+    hold: async (held) => {
+      await Promise.all(
+        (group?.panes ?? [])
+          .filter((pane) => isAttached(pane.chat.state))
+          .map((pane) =>
+            pane.bridge.session('spectator.hold', { held }).then(
+              () => undefined,
+              (error: unknown) => output.appendLine(`spectator: spectator.hold failed: ${errorText(error)}`),
+            ),
+          ),
+      );
+    },
+    log: (line) => output.appendLine(line),
+  });
 
   // Made below, after the parts its panes use. The callbacks that read it before then (a
   // pane's first state change) find `undefined`.
@@ -496,7 +520,10 @@ export function activate(context: vscode.ExtensionContext): CaluApi {
           .showInformationMessage('calu is not installed on this machine.', 'Install calu')
           .then((choice) => (choice === 'Install calu' ? installCalu() : undefined)),
       sessionEvent: (method, params) => {
-        if (method === 'edit.diff') diffs.record(params as unknown as EditDiff);
+        if (method === 'edit.diff') {
+          const diff = params as unknown as EditDiff;
+          if (diffs.record(diff) !== undefined) spectator.onEditDiff(pane.key, diff);
+        }
         if (group?.front === pane) contextDocs.onEvent(method);
       },
       attached: (result) => {
@@ -568,6 +595,7 @@ export function activate(context: vscode.ExtensionContext): CaluApi {
   context.subscriptions.push(
     output,
     panes,
+    spectator,
     contextDocs,
     settingsPanel,
     // The user's saves, for the recorded human diffs (D253): each goes to the pane of its
@@ -584,6 +612,11 @@ export function activate(context: vscode.ExtensionContext): CaluApi {
     vscode.workspace.registerTextDocumentContentProvider(CHECKER_STORED_SCHEME, checkerFs),
     vscode.workspace.registerFileSystemProvider(CHECKER_SCHEME, checkerFs, { isCaseSensitive: true }),
     command('calu.openChat', () => panes.front.chat.reveal()),
+    // The title-bar button has one command per mode, each with its own icon; all three move on.
+    command('calu.spectatorOff', () => spectator.cycle()),
+    command('calu.spectatorEdits', () => spectator.cycle()),
+    command('calu.spectatorGit', () => spectator.cycle()),
+    command('calu.spectatorMode', () => spectator.pick()),
     command('calu.newSession', () => panes.front.host.sessions.newSession()),
     command('calu.attach', () => panes.front.host.sessions.pick()),
     command('calu.switchSession', () => panes.front.host.sessions.pick()),

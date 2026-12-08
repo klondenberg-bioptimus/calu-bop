@@ -54,7 +54,9 @@ describe('package.json', () => {
   it('shows the thread commands only in question threads and hides them from the palette', () => {
     const menus = manifest.contributes.menus as Record<string, { command: string; when: string }[]>;
     const thread = ['calu.question.reply', 'calu.question.stop', 'calu.question.close'];
-    expect(menus.commandPalette.filter((m) => m.when === 'false').map((m) => m.command)).toEqual(thread);
+    // The spectator button's three commands are hidden too; `calu.spectatorMode` is the palette's.
+    const spectator = ['calu.spectatorOff', 'calu.spectatorEdits', 'calu.spectatorGit'];
+    expect(menus.commandPalette.filter((m) => m.when === 'false').map((m) => m.command)).toEqual([...thread, ...spectator]);
     const shown = [...menus['comments/commentThread/context'], ...menus['comments/commentThread/title']];
     expect(shown.map((m) => m.command)).toEqual(thread);
     for (const entry of shown) expect(entry.when, entry.command).toContain('commentController == calu.question');
@@ -81,6 +83,8 @@ describe('package.json', () => {
       'calu.server.extraArgs',
       'calu.server.insecure',
       'calu.server.sudo',
+      'calu.spectator.maxQueue',
+      'calu.spectator.minSeconds',
     ]);
   });
 
@@ -98,10 +102,26 @@ describe('package.json', () => {
     }
   });
 
-  it('shows the five view title buttons and the overflow entries', () => {
-    const title = manifest.contributes.menus['view/title'] as { command: string; group: string }[];
+  it('shows the six view title buttons and the overflow entries', () => {
+    const title = manifest.contributes.menus['view/title'] as { command: string; group: string; when: string }[];
     const navigation = title.filter((m) => m.group.startsWith('navigation')).map((m) => m.command);
-    expect(navigation).toEqual(['calu.newSession', 'calu.attach', 'calu.editCheckerInstructions', 'calu.showCheckerContext', 'calu.openSettings']);
+    // The spectator button is one of three commands, one per mode (requirement 110).
+    expect(navigation).toEqual([
+      'calu.newSession',
+      'calu.spectatorOff',
+      'calu.spectatorEdits',
+      'calu.spectatorGit',
+      'calu.attach',
+      'calu.editCheckerInstructions',
+      'calu.showCheckerContext',
+      'calu.openSettings',
+    ]);
+    const modes = title.filter((m) => m.command.startsWith('calu.spectator')).map((m) => m.when);
+    expect(modes).toEqual([
+      'view == calu.chat && calu.spectatorMode != edits && calu.spectatorMode != git',
+      'view == calu.chat && calu.spectatorMode == edits',
+      'view == calu.chat && calu.spectatorMode == git',
+    ]);
     const overflow = title.filter((m) => m.group.startsWith('overflow')).map((m) => m.command);
     expect(overflow).toEqual(['calu.startServer', 'calu.restartBridge', 'calu.showLog', 'calu.update']);
   });

@@ -234,6 +234,30 @@
         "title": "Check Setup",
         "category": "calu",
         "icon": "$(pulse)"
+      },
+      {
+        "command": "calu.spectatorOff",
+        "title": "Spectator Mode: Off (click: show edits)",
+        "category": "calu",
+        "icon": "$(eye-closed)"
+      },
+      {
+        "command": "calu.spectatorEdits",
+        "title": "Spectator Mode: Edits (click: show git diffs)",
+        "category": "calu",
+        "icon": "$(eye)"
+      },
+      {
+        "command": "calu.spectatorGit",
+        "title": "Spectator Mode: Git Diffs (click: turn off)",
+        "category": "calu",
+        "icon": "$(git-compare)"
+      },
+      {
+        "command": "calu.spectatorMode",
+        "title": "Spectator Mode...",
+        "category": "calu",
+        "icon": "$(eye)"
       }
     ],
     "keybindings": [
@@ -280,6 +304,18 @@
         {
           "command": "calu.question.close",
           "when": "false"
+        },
+        {
+          "command": "calu.spectatorOff",
+          "when": "false"
+        },
+        {
+          "command": "calu.spectatorEdits",
+          "when": "false"
+        },
+        {
+          "command": "calu.spectatorGit",
+          "when": "false"
         }
       ],
       "comments/commentThread/context": [
@@ -312,6 +348,21 @@
         {
           "command": "calu.newSession",
           "when": "view == calu.chat",
+          "group": "navigation@0"
+        },
+        {
+          "command": "calu.spectatorOff",
+          "when": "view == calu.chat && calu.spectatorMode != edits && calu.spectatorMode != git",
+          "group": "navigation@0"
+        },
+        {
+          "command": "calu.spectatorEdits",
+          "when": "view == calu.chat && calu.spectatorMode == edits",
+          "group": "navigation@0"
+        },
+        {
+          "command": "calu.spectatorGit",
+          "when": "view == calu.chat && calu.spectatorMode == git",
           "group": "navigation@0"
         },
         {
@@ -443,6 +494,18 @@
           "type": "boolean",
           "default": true,
           "markdownDescription": "Let the session of **calu: Ask Claude About This** ask the editor's language features: definition, references, implementations, hover and symbols. They only read."
+        },
+        "calu.spectator.minSeconds": {
+          "type": "number",
+          "default": 6,
+          "minimum": 1,
+          "markdownDescription": "Spectator mode: how many seconds each diff is shown at least before the next one opens. The last diff stays open until another one comes."
+        },
+        "calu.spectator.maxQueue": {
+          "type": "integer",
+          "default": 20,
+          "minimum": 0,
+          "markdownDescription": "Spectator mode: when this many diffs wait to be shown, the agents' next approved edits and commands wait until all of them were shown (`spectator.hold`). `0` never holds the agents."
         }
       }
     }

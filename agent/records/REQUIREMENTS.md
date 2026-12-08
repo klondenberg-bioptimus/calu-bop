@@ -1129,6 +1129,18 @@ broken down or extended. Derived requirements and design decisions belong in
     owner's further choices are in `agent/records/notes/honesty-per-checkout-design.md`,
     section 1.
 
+110. Spectator mode in the VSCode extension (stated 2026-12-08): "In the VSCode extension,
+    implement a "Spectator Mode" that can be toggled in one of three states: Off, Edits, Git
+    diffs. When enabled, it should automatically open (and close again) the latest agent
+    diffs, either the edit diff as seen by edit checkers (so regardless of whether it
+    happened via edit tool or bash command) or the diff wrt the last git HEAD (on the last
+    edited lines) in the VSCode editor diff view. If multiple files are edited, they are
+    enqueued. Every diff needs to show at least 6 seconds, if the queue reaches 20 edits,
+    subsequent tool calls / edits have to wait until the queue drains. (Maybe
+    configurable). [...] Spectator mode is VSCode extension client side transient state.
+    There should be a toggle button in a suitable place." The design is in
+    `agent/records/notes/spectator-mode-design.md`.
+
 ## Soft goals and priorities
 
 1. Simple requirements first: calu should become functional before anything else; a port to Go

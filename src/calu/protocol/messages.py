@@ -269,6 +269,19 @@ class PauseSetParams(BaseModel):
     to it."""
 
 
+class SpectatorHoldParams(BaseModel):
+    """`spectator.hold`: hold or release the session's approved checked calls for a spectator.
+
+    The VSCode extension's spectator mode (requirement 110) shows the agents' diffs one after
+    the other. When too many wait to be shown, it holds the session: an approved tool call
+    that needed a check then waits after the user's pause, until no client holds any more,
+    the client disconnects, or the PreToolUse hook's time is used up (`calu.spectator`).
+    Each connection holds at most once; `held: false` releases its hold. Result: `{}`.
+    """
+
+    held: bool
+
+
 class PauseInfo(BaseModel):
     """Whether the session is paused, and until when (`state.get`, `pause.set`)."""
 
@@ -1146,6 +1159,7 @@ REQUESTS: dict[str, type[BaseModel]] = {
     "checkers.get": EmptyParams,
     "auto_escalate.set": AutoEscalateSetParams,
     "pause.set": PauseSetParams,
+    "spectator.hold": SpectatorHoldParams,
     "statusbar.set": StatusbarSetParams,
     "arc.command": ArcCommandParams,
     "honesty.clear": HonestyClearParams,
@@ -1642,6 +1656,9 @@ class EditDiff(Event):
     """Before/after content of a file edit, for a diff view.
 
     Sent when the edit is checked, which may be before the matching `tool.use` event arrives.
+    Also sent for a file a shell command changed, when the edit checkers get that change
+    (`origin` "command"): then `tool_use_id` is the command's, and one command may send one
+    event per file it changed, so a client keys these by `tool_use_id` and `path`.
     """
 
     method: ClassVar[str] = "edit.diff"
@@ -1654,6 +1671,13 @@ class EditDiff(Event):
     """First line (1-based) of the changed region in `after`; None if nothing changed."""
     end_line: int | None = None
     """Last changed line (inclusive) in `after`; `start_line - 1` for a pure deletion."""
+    origin: Literal["edit", "command"] = "edit"
+    """"edit": an edit tool's call, before it is written. "command": a file found changed
+    after a shell command, as the edit checkers see it (requirement 110)."""
+    checkout: str | None = None
+    """The checkout of the file, named as in `HonestyInfo.worktrees` ("." the main checkout,
+    `agent-a1b2` for `.claude/worktrees/agent-a1b2`); None for a file outside every checkout.
+    The spectator mode watches one checkout by it (requirement 110)."""
 
 
 class Log(Event):

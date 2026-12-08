@@ -1089,6 +1089,7 @@ def test_every_request_is_either_read_only_or_checked_against_the_token():
         "escalation.decide",
         "auto_escalate.set",
         "pause.set",
+        "spectator.hold",
         "statusbar.set",
         "arc.command",
         "honesty.clear",
@@ -1261,3 +1262,20 @@ async def test_the_fake_runner_pairs_each_send_with_its_own_images(tmp_path: Pat
                 await anyio.sleep(0.01)
         await runner.stop()
     assert [(e.text, e.images) for e in inputs] == [("look", [image]), ("look", [])]
+
+
+async def test_a_spectator_hold_ends_when_its_client_disconnects(tmp_path: Path):
+    """`spectator.hold` holds the session for that connection only, until it goes away.
+
+    Requirement 110: a closed VSCode window must not keep the agents waiting.
+    """
+    async with served(tmp_path) as run:
+        async with client(run, Events(), "vscode") as protocol:
+            assert await protocol.request("spectator.hold", {"held": True}) == {}
+            assert run.session.spectator.holding()
+            async with client(run, Events(), "other") as other:
+                await other.request("spectator.hold", {"held": False})  # holds nothing
+            assert run.session.spectator.holding()
+        with anyio.fail_after(5):
+            while run.session.spectator.holding():
+                await anyio.sleep(0.01)

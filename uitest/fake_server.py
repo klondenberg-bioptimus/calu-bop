@@ -81,6 +81,10 @@ answered with "Echo: <message>".
     latask       as `late`, but the command writes `notes_ask.py` and the edit checker puts
                  the change to a person: an escalation card, then calu's own message with
                  the decision.
+    spectator    for the VSCode extension's spectator mode (requirement 110): two edits of
+                 `greeter.py` (edit tool), then six shell commands that each write their own
+                 `spectator_<n>.py` (a diff per command, "changed by a command"). Each run
+                 writes new texts. Needs a git repository as the project.
 
 A message that begins with "/" is answered with a line that names the command: Claude Code's
 own commands (`/compact`, `/usage`, `/clear`) are not played.
@@ -527,6 +531,44 @@ def late_finding(marker: str) -> FakeScript:
         turns=[
             [{"text": f"I write `{path}` with a shell command."}, write, {"text": "Done."}],
             [{"text": "calu reported a finding about my change; I look at it.", "stream": True}],
+        ]
+    )
+
+
+_spectator_runs = itertools.count(1)
+"""Numbers the runs of `spectator`, so that every run changes the files it writes."""
+
+
+def spectator(workspace: Path) -> FakeScript:
+    """Build the scenario `spectator`: diffs of edits and of shell commands, one after another.
+
+    Args:
+        workspace: The project directory of the session.
+
+    Returns:
+        The script: one turn with two edits of `EDITED_FILE` (not written, as `edit` says) and
+        six commands, each writing `spectator_<n>.py` in the project with a heredoc.
+    """
+    run = next(_spectator_runs)
+    writes = [
+        bash(
+            f"cat > spectator_{n}.py <<'EOF'\n...\nEOF",
+            "",
+            writes={
+                f"spectator_{n}.py": f'"""Spectator file {n}, run {run}."""\n\nVALUE = {n * run}\n'
+            },
+        )
+        for n in range(1, 7)
+    ]
+    return FakeScript(
+        turns=[
+            [
+                {"text": "I edit the greeter twice, then write six files with shell commands."},
+                edit(workspace),
+                edit(workspace, "def greet_all(", "def greet_all ("),
+                *writes,
+                {"text": "Done: two edits and six files."},
+            ]
         ]
     )
 
@@ -1024,6 +1066,7 @@ SCENARIOS: dict[str, Callable[[Path], FakeScript]] = {
     "tasks": tasks,
     "late": late,
     "latask": latask,
+    "spectator": spectator,
 }
 """The scenarios by the name a first message `scenario: <name>` chooses."""
 

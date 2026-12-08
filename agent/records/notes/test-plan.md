@@ -2231,3 +2231,28 @@ lines with `echo` in a Bash call, noticed that this posts nothing, and wrote the
 
 Reported to calu3 in `#calu`. The key files were removed afterwards; the scripted server runs
 again.
+
+### AR. Spectator mode of the VSCode extension (2026-12-08, scripted backend, requirement 110)
+
+Scripted backend, scenario `spectator` (two Edit calls of `greeter.py`, six `cat > spectator_<n>.py`
+commands). `calu.spectator.maxQueue` set to 3 in the desktop's user settings, so that the hold
+shows; `minSeconds` at its default 6. A worktree `.claude/worktrees/agent-x` was added to
+`~/work/demo` for the checkout question. Evidence: `~/.cache/calu-uitest/share/spectator/`;
+`screenshots/ar-spectator-*.png`.
+
+| Case | Result |
+|---|---|
+| AR1. The button: "Spectator Mode: Off (click: show edits)" in the chat view's title bar (in its "…" menu at the side bar's width); the palette offers only "calu: Spectator Mode..." | ok |
+| AR2. One checkout: switching on asks nothing; the status bar says "Edits (all checkouts)" | ok |
+| AR3. Edits: the first edit's diff opens at once as "greeter.py (Claude's edit)"; the second replaces it after 6 s, in the same tab slot | ok |
+| AR4. Command changes: each file a command wrote opens as "spectator_<n>.py (changed by a command)" | ok |
+| AR5. Hold: with 3 diffs waiting the next call shows "held"; the turn goes on once the queue had room, and ends | ok |
+| AR6. The held banner names the spectator: "1 step held while the spectator shows the diffs" | fixed (before: "held until you decide", also for the user's pause) |
+| AR7. Two checkouts: switching on asks "All checkouts", "main checkout", "agent-x"; watching `agent-x` shows none of the main checkout's diffs and holds nothing | ok |
+| AR8. Git diffs: "HEAD ↔ working tree" for tracked files at the changed line (run 3 → run 4 of `spectator_1.py`) | ok |
+| AR9. Git diffs for a file HEAD does not have | fixed: VSCode said "the file was not found"; now the edit diff is shown |
+| AR10. The mode is transient: Off after "Developer: Reload Window"; the tab opened before the reload is left alone | ok |
+| AR11. The last diff stays open after the turn | ok |
+
+Not exercised: closing a shown tab by hand (the next diff should open at once; unit-tested in
+`test/unit/spectator.test.ts`), a pinned or kept tab that must stay, several root folders.

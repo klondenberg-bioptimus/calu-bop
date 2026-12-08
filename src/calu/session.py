@@ -381,6 +381,7 @@ from calu.refindex.servers import ServerKind, find_server, kinds_for
 from calu.reporting import change_message
 from calu.run_state import STEP_TIMES_KEPT as STEP_TIMES_KEPT
 from calu.run_state import PendingHonesty, RunState
+from calu.spectator import SpectatorHolds
 from calu.statusbar import Statusbar
 from calu.steps import edit_place, result_summary
 from calu.steps import files_before as files_before
@@ -1601,6 +1602,9 @@ class Session:
         self.pause = Pause(self._emit_safely)
         """The user's pause (`pause.set`): approved checked calls wait while it lasts
         (`calu.pause`); it outlives runs."""
+        self.spectator = SpectatorHolds(self._emit_safely)
+        """The holds of spectators (`spectator.hold`): approved checked calls wait after the
+        user's pause while a client shows the diffs that wait (`calu.spectator`)."""
         self.statusbar = Statusbar(
             ask=self.ask_side,
             emit=self._emit_safely,
@@ -3672,7 +3676,9 @@ class Session:
         With `USER_SAVE` the honesty state still counts the file as unreviewed, like any
         change made outside calu (`user_edit`).
 
-        Side effects: as `_check_written`; for `USER_SAVE` one `log` event. Never raises.
+        Side effects: as `_check_written`; for `USER_SAVE` one `log` event; for the
+        attributions that go to all checkers of edits, `edit.diff` with `origin` "command"
+        before the check (`_emit_found_diff`, requirement 110). Never raises.
 
         Args:
             step: The command after which the change was found.
@@ -3711,12 +3717,15 @@ class Session:
                 )
             case Cause.COMMAND:
                 by = by_command(step) if found.alone else BY_COMMAND
+                await self._emit_found_diff(step, path, earlier, text)
                 await self._check_written(path, earlier, text, by, to=found.agent, content=judged)
             case Cause.WORKTREE:
+                await self._emit_found_diff(step, path, earlier, text)
                 await self._check_written(
                     path, earlier, text, BY_WORKTREE, to=found.agent, content=judged
                 )
             case Cause.UNKNOWN | Cause.OPEN_EDIT:
+                await self._emit_found_diff(step, path, earlier, text)
                 await self._check_written(
                     path, earlier, text, by_unknown(step.agent_id is None), content=judged
                 )
@@ -9058,10 +9067,13 @@ class Session:
     async def _checked(self, step: Step, started: float) -> GateResult:
         """Implement `pre_tool_use` after the call's ticket was issued.
 
-        An approved command or edit takes its locks here (D276). For a command the session
-        then asks whether another call ended in its worktrees since its check began
-        (`CallLocks.check_begins`, `CallLocks.stale`). If so, the command is checked again
-        while it holds its locks (`_check_again`), and the second decision replaces the first.
+        An approved call that needed a check first waits while the user's pause lasts
+        (`calu.pause`) and then while a spectator holds the session (`calu.spectator`), both
+        within the hook's time. An approved command or edit takes its locks here (D276). For
+        a command the session then asks whether another call ended in its worktrees since
+        its check began (`CallLocks.check_begins`, `CallLocks.stale`). If so, the command is
+        checked again while it holds its locks (`_check_again`), and the second decision
+        replaces the first.
 
         What Claude reads of the checkers' own words (the comment in `CHECKER_COMMENT_TEMPLATE`
         and the checkers' texts in the reason, `checker_words`) has calu's name replaced
@@ -9171,6 +9183,15 @@ class Session:
                     - (time.monotonic() - started)
                 )
                 await self.pause.wait(step, hook_left)
+                # A spectator's hold (`calu.spectator`) waits after the pause, within what is
+                # left of the same time.
+                hook_left = (
+                    HOOK_TIMEOUT_S
+                    - LOCK_HOOK_MARGIN_S
+                    - PAUSE_HOOK_MARGIN_S
+                    - (time.monotonic() - started)
+                )
+                await self.spectator.wait(step, hook_left)
             if self.gate.last_look(result, source):
                 # A hold after a lock wait gets what is left of the hook's time, at most.
                 hook_left = HOOK_TIMEOUT_S - LOCK_HOOK_MARGIN_S - (time.monotonic() - started)
@@ -10336,8 +10357,37 @@ class Session:
         """
         self._run_state.call(tool_use_id).changeset = text
 
+    async def _emit_found_diff(self, step: Step, path: str, before: str, after: str) -> None:
+        """Emit `edit.diff` for a file a shell command changed, as the edit checkers see it.
+
+        The event carries the command's `tool_use_id` and agent, `origin` "command" and the
+        file's checkout (`_checkout_name`); a
+        client keys it by `tool_use_id` and `path`, because one command can change several
+        files (requirement 110). Never raises.
+
+        Args:
+            step: The command after which the change was found.
+            path: The file, relative to the workspace (absolute outside it).
+            before: Its text before the change.
+            after: Its text now.
+        """
+        await self._emit_safely(
+            EditDiff(
+                tool_use_id=step.tool_use_id,
+                agent_id=step.agent_id,
+                path=path,
+                before=before,
+                after=after,
+                origin="command",
+                checkout=await self._checkout_name(path),
+                **dict(zip(("start_line", "end_line"), changed_lines(before, after), strict=False)),
+            )
+        )
+
     async def _emit_edit_diff(self, step: Step) -> None:
         """Emit `edit.diff` with the file content before and after an edit; never raises.
+
+        The event names the file's checkout (`_checkout_name`), for the spectator mode.
 
         Args:
             step: The edit tool call.
@@ -10357,9 +10407,30 @@ class Session:
                 path=path,
                 before=before,
                 after=after,
+                checkout=await self._checkout_name(path),
                 **dict(zip(("start_line", "end_line"), changed_lines(before, after), strict=False)),
             )
         )
+
+    async def _checkout_name(self, path: str) -> str | None:
+        """Name the checkout a file belongs to, as `HonestyInfo.worktrees` names worktrees.
+
+        Side effects: the registry may read git's worktrees once (`Checkouts.of`), in a
+        worker thread.
+
+        Args:
+            path: The file, relative to the workspace or absolute.
+
+        Returns:
+            "." for the main checkout, `worktree_name` of a worktree's label, None outside
+            every checkout or when the lookup fails.
+        """
+        try:
+            found = await anyio.to_thread.run_sync(self.checkouts.of, path)
+        except Exception:
+            log.exception("finding the checkout of %s failed", path)
+            return None
+        return None if found is None else worktree_name(found.label)
 
     def _comment_already_sent(self, comment: str, agent_id: str | None) -> bool:
         """Tell whether the same checker comment was already sent in the running turn.

@@ -36,6 +36,7 @@ import {
   rememberClosed,
   reopenTabs,
   heldTools,
+  heldStripText,
   newestItemIds,
   oneLine,
   otherOpenEscalations,
@@ -1431,11 +1432,8 @@ function buildStrip(): HTMLElement[] {
     }
   }
   if (held > 0) {
-    strip.append(
-      el('span', 'strip-held', `${held} step${held === 1 ? '' : 's'} held until you decide`, {
-        title: 'While a decision is open, calu approves no other step of the session; held steps run or are checked after it.',
-      }),
-    );
+    const { text, title } = heldStripText(held, Object.values(view.heldReasons));
+    strip.append(el('span', 'strip-held', text, { title }));
   }
   return [strip];
 }
@@ -2188,7 +2186,7 @@ function render(): void {
   // Counted only while the graph is shown: a finished tool call asks for the graph again.
   const steps = graphShown ? Object.values(view.tools).filter((tool) => tool.result !== undefined).length : 0;
   graph.update({ visible: graphShown, attached: ctx.attached, sessionId: view.sessions.attachedId, honesty: view.honesty, steps });
-  setSection(stripSlot, JSON.stringify([otherOpenEscalations(view, ui.tab), ctx.held().byAgent]), buildStrip);
+  setSection(stripSlot, JSON.stringify([otherOpenEscalations(view, ui.tab), ctx.held().byAgent, view.heldReasons]), buildStrip);
   setSection(sideSlot, JSON.stringify([ui.side, view.side]), buildSide);
   setSection(queueSlot, JSON.stringify(view.queue), buildQueue);
   renderComposer();

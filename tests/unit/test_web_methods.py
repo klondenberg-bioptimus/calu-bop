@@ -29,6 +29,7 @@ WITHHELD = {
     "pause.set": "the live page has no pause button; the chat pane pauses through its bridge",
     "statusbar.set": "the live page has no status bar; the chat pane sets it through its bridge",
     "arc.command": "the live page has no ARC commands yet; the web gets its own ARC tab",
+    "spectator.hold": "only the VSCode spectator mode holds a session (requirement 110)",
 }
 """Protocol methods a browser deliberately cannot reach, and why."""
 

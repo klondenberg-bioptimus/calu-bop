@@ -619,6 +619,39 @@ export function rememberClosed(
   return next;
 }
 
+/** The `reason` of `step.held` for the user's pause (`calu.pause.PAUSE_REASON`). */
+export const PAUSE_HOLD_REASON = "the user's pause";
+
+/** The `reason` of `step.held` for a spectator's hold (`calu.spectator.HOLD_REASON`). */
+export const SPECTATOR_HOLD_REASON = "a spectator's queue of diffs";
+
+/**
+ * Say why held steps wait, for the strip above the message field.
+ *
+ * @param count How many steps are held (more than 0).
+ * @param reasons The reasons of the held steps the session named (`ViewState.heldReasons`).
+ * @returns The strip's text and its tooltip: "held while the spectator shows the diffs" when
+ *   every named reason is a spectator's hold, "held while the session is paused" when every
+ *   one is the user's pause, else "held until you decide" (an open decision, or reasons of
+ *   both kinds).
+ */
+export function heldStripText(count: number, reasons: readonly string[]): { text: string; title: string } {
+  const steps = `${count} step${count === 1 ? '' : 's'}`;
+  if (reasons.length > 0 && reasons.every((r) => r === SPECTATOR_HOLD_REASON)) {
+    return {
+      text: `${steps} held while the spectator shows the diffs`,
+      title: 'The spectator mode holds the session while too many diffs wait to be shown; the steps go on when it has shown them.',
+    };
+  }
+  if (reasons.length > 0 && reasons.every((r) => r === PAUSE_HOLD_REASON)) {
+    return { text: `${steps} held while the session is paused`, title: 'Approved steps wait until the pause ends.' };
+  }
+  return {
+    text: `${steps} held until you decide`,
+    title: 'While a decision is open, calu approves no other step of the session; held steps run or are checked after it.',
+  };
+}
+
 /**
  * Return the tool calls that calu holds back now: no step is approved while a decision about
  * another step is open (`calu.escalations.EscalationDesk.hold`). The same rule as the

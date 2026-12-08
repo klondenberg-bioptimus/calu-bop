@@ -600,6 +600,12 @@ export interface ViewState {
    * send the event.
    */
   held: IdMap<true>;
+  /**
+   * Why each held call waits: the `reason` of its `step.held` ("escalation 4", "the user's
+   * pause", "a spectator's queue of diffs"); "" when the session named none. Same keys as
+   * `held`.
+   */
+  heldReasons: IdMap<string>;
   /** Side questions of this client, oldest first. */
   side: SideExchangeView[];
   /** Number of `turn.result` events applied since the transcript was last cleared. */
@@ -801,6 +807,7 @@ export function initialViewState(): ViewState {
     tools: Object.create(null) as IdMap<ToolView>,
     escalations: Object.create(null) as IdMap<EscalationView>,
     held: Object.create(null) as IdMap<true>,
+    heldReasons: Object.create(null) as IdMap<string>,
     queue: [],
     side: [],
     turnCount: 0,
@@ -1064,6 +1071,7 @@ export function parseHonesty(raw: unknown): HonestyInfo | null {
     unreviewed_count: typeof p.unreviewed_count === 'number' ? p.unreviewed_count : 0,
     recheck: (Array.isArray(p.recheck) ? p.recheck : []).filter((u): u is string => typeof u === 'string'),
     recheck_count: typeof p.recheck_count === 'number' ? p.recheck_count : 0,
+    worktrees: (Array.isArray(p.worktrees) ? p.worktrees : []).filter((w): w is string => typeof w === 'string'),
   };
 }
 
@@ -1273,6 +1281,7 @@ function dropReferenced(state: ViewState, dropped: readonly Item[]): ViewState {
     tools: withoutEntries(state.tools, tools),
     escalations: withoutEntries(state.escalations, escalations),
     held: withoutEntries(state.held, tools),
+    heldReasons: withoutEntries(state.heldReasons, tools),
   };
 }
 
@@ -1582,6 +1591,7 @@ function clearTranscript(state: ViewState): ViewState {
     tools: Object.create(null) as IdMap<ToolView>,
     escalations: Object.create(null) as IdMap<EscalationView>,
     held: Object.create(null) as IdMap<true>,
+    heldReasons: Object.create(null) as IdMap<string>,
     subagents: Object.create(null) as IdMap<SubagentView>,
     agents: [],
     queue: [],
@@ -1988,8 +1998,17 @@ function reduce(state: ViewState, method: string, p: Record<string, unknown>): V
       // so when the hold begins and when it ends (agent/records/PLAN.md D237 (6)).
       const e = p as unknown as StepHeld;
       if (!str(e.tool_use_id)) return state;
-      if (e.held === true) return own(state.held, e.tool_use_id) ? state : { ...state, held: withEntry(state.held, e.tool_use_id, true as const) };
-      return own(state.held, e.tool_use_id) ? { ...state, held: withoutEntries(state.held, [e.tool_use_id]) } : state;
+      if (e.held === true) {
+        const reason = typeof e.reason === 'string' ? e.reason : '';
+        return {
+          ...state,
+          held: own(state.held, e.tool_use_id) ? state.held : withEntry(state.held, e.tool_use_id, true as const),
+          heldReasons: withEntry(state.heldReasons, e.tool_use_id, reason),
+        };
+      }
+      return own(state.held, e.tool_use_id)
+        ? { ...state, held: withoutEntries(state.held, [e.tool_use_id]), heldReasons: withoutEntries(state.heldReasons, [e.tool_use_id]) }
+        : state;
     }
     case 'chat.queue': {
       const e = p as unknown as ChatQueue;
