@@ -18,8 +18,9 @@ Where the server comes from (the owner, 2026-11-29): a language server belongs t
 a session works in, as a development dependency like a linter, not to calu.
 `calu.refindex.servers` finds the server of a file's language in the project's own tools
 (`.venv/bin`, `node_modules/.bin`) or on the path. The agent can write the project's
-directories, so a session starts a server from there only inside the sandbox
-(`sandbox_problem`). Such a server gets its directory first on its path, so that it finds
+directories, so a session starts a server from there outside the sandbox only with
+`honesty.unconfined_project_servers` on (`sandbox_problem`; `sandbox_remedy` says what
+would make a sandbox possible). Such a server gets its directory first on its path, so that it finds
 the project's own interpreter and tools.
 """
 
@@ -36,6 +37,20 @@ from calu.config import CALU_SECRET_ENV, PROVIDER_KEYS, calu_private_paths
 
 PROBE_TIMEOUT_S = 10.0
 """Longest wait for the trial run that shows whether bubblewrap can start a sandbox."""
+
+NOT_INSTALLED = "bubblewrap (bwrap) is not installed"
+"""What `sandbox_problem` says when `bwrap` is not on the path."""
+
+USERNS_RESTRICTION = Path("/proc/sys/kernel/apparmor_restrict_unprivileged_userns")
+"""The kernel setting with which AppArmor leaves an unconfined process no capabilities in a
+user namespace it creates (Ubuntu 23.10 and later). The kernel does not namespace it, so a
+container reads the host's value."""
+
+HOST_USERNS_REMEDY = (
+    "Allow user namespaces on the host: `sysctl kernel.apparmor_restrict_unprivileged_userns=0`"
+    " there, or an AppArmor profile with `userns,` for the container"
+)
+"""What `sandbox_remedy` advises while `USERNS_RESTRICTION` is on."""
 
 
 @dataclass(frozen=True)
@@ -146,7 +161,7 @@ def sandbox_problem(root: Path) -> str:
         not be started, or could not start a sandbox (with the first line it printed).
     """
     if shutil.which("bwrap") is None:
-        return "bubblewrap (bwrap) is not installed"
+        return NOT_INSTALLED
     try:
         trial = subprocess.run(
             [*sandbox_prefix(root), "true"],
@@ -162,6 +177,46 @@ def sandbox_problem(root: Path) -> str:
         why = said[0][:200] if said else f"exit status {trial.returncode}"
         return f"bubblewrap could not start a sandbox ({why})"
     return ""
+
+
+def userns_restricted(setting: Path = USERNS_RESTRICTION) -> bool:
+    """Say whether AppArmor withholds capabilities in new user namespaces on this kernel.
+
+    Side effects: reads the kernel setting.
+
+    Args:
+        setting: The file of the kernel setting; another one for tests.
+
+    Returns:
+        True if the setting reads 1; False if it reads otherwise or cannot be read.
+    """
+    try:
+        return setting.read_text(encoding="ascii").strip() == "1"
+    except OSError:
+        return False
+
+
+def sandbox_remedy(problem: str, restricted: Callable[[], bool] | None = None) -> str:
+    """Say what makes a sandbox possible, for a problem `sandbox_problem` reported.
+
+    Side effects: those of `restricted`, unless bubblewrap is missing.
+
+    Args:
+        problem: What `sandbox_problem` returned.
+        restricted: Says whether the kernel withholds capabilities in user namespaces; None
+            for `userns_restricted`.
+
+    Returns:
+        A clause that starts with a capital letter and has no final full stop: install
+        bubblewrap if it is missing; the host's AppArmor setting if that is on
+        (`HOST_USERNS_REMEDY`), because bubblewrap is there and cannot work; otherwise to
+        let bubblewrap start a sandbox here, with `calu doctor` for more.
+    """
+    if problem == NOT_INSTALLED:
+        return "Install bubblewrap"
+    if (restricted or userns_restricted)():
+        return HOST_USERNS_REMEDY
+    return "Make bubblewrap's sandbox work here (`calu doctor` says what it needs)"
 
 
 def confined(command: tuple[str, ...], root: Path, own_bin: Path | None = None) -> Launch:

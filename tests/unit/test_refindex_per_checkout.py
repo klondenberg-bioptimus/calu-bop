@@ -895,10 +895,16 @@ def test_doctor_names_each_language_without_a_server(
     assert not found[0].ok
     assert "is installed but cannot start: initialize: it said no" in found[0].detail
 
-    # Without a sandbox a session starts no server from the project's own folders.
+    # Without a sandbox a server from the project's own folders starts unconfined by default,
+    # and the report says so; with `honesty.unconfined_project_servers` off it is not started.
     monkeypatch.setattr("calu.refindex.launch.sandbox_problem", lambda root: "no bwrap")
+    monkeypatch.setattr("calu.refindex.launch.userns_restricted", lambda: True)
     found = doctor.language_server_findings(tmp_path, start)
-    assert not found[1].ok and "without a sandbox (no bwrap)" in found[1].detail
+    assert found[1].ok and "starts, without a sandbox (no bwrap)" in found[1].detail
+    assert "apparmor_restrict_unprivileged_userns=0" in found[1].advice
+    found = doctor.language_server_findings(tmp_path, start, unconfined=False)
+    assert not found[1].ok and "does not start it without a sandbox (no bwrap)" in found[1].detail
+    assert "honesty.unconfined_project_servers" in found[1].advice
     assert doctor.language_server_findings(tmp_path / "web" / "node_modules") == []
 
 

@@ -1014,9 +1014,19 @@ class HonestyConfig(ConfigModel):
     dependents_navigator_auto: bool = True
     """Use a language's usual language server when the project has one installed.
 
-    calu installs none. Without bubblewrap installed, a server inside the project's own
-    folders is not used, for safety. Off: only the servers in `language_servers` and
-    `dependents_navigator` are used."""
+    calu installs none. Where no sandbox can be started, a server inside the project's own
+    folders is used only with `unconfined_project_servers` on. Off: only the servers in
+    `language_servers` and `dependents_navigator` are used."""
+    unconfined_project_servers: bool = True
+    """Use a language server from the project's own folders also where no sandbox can start.
+
+    calu starts such a server inside bubblewrap when it can. Where it cannot (bubblewrap is
+    missing, or the kernel or a container forbids its sandbox), the server runs as the
+    session's user, without calu's keys in its environment, but outside every sandbox. The
+    agent can write that program, so a changed one could run code outside Claude Code's
+    sandbox. The edit checker's default instructions escalate an edit that looks designed
+    to break a language server. Off: such a server is passed over, and only one on the path
+    is used."""
     dependents_timeout_s: float = Field(default=120.0, gt=0)
     """Seconds the search for code that uses a changed unit may take.
 

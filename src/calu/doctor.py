@@ -1091,32 +1091,42 @@ def server_start_problem(command: Sequence[str], root: Path, own_bin: Path | Non
 
 
 def language_server_findings(
-    workspace: Path, start: Callable[[Sequence[str], Path, Path | None], str] | None = None
+    workspace: Path,
+    start: Callable[[Sequence[str], Path, Path | None], str] | None = None,
+    unconfined: bool | None = None,
 ) -> list[Finding]:
     """Report the language server of each language the project has files of.
 
     The languages are those of `calu.refindex.servers.CHECKED_LANGUAGES`. The honesty
     review with `honesty.judging` "units" asks their servers for the units of a file and
-    for the code that uses a changed unit. The report is made whatever the settings say.
+    for the code that uses a changed unit. The report is made whatever the settings say,
+    except that `unconfined` stands for `honesty.unconfined_project_servers`.
 
     Side effects: runs `git ls-files` in the directory. Looks for the servers in the
     project's tool folders and on the path. Starts each server it found once (`start`). A
-    server from the project's own tools is started only if a sandbox can be started for
-    it, as in a session (`calu.refindex.launch.sandbox_problem`).
+    server from the project's own tools is started without a sandbox only if `unconfined`
+    allows it, as in a session (`calu.refindex.launch.sandbox_problem`).
 
     Args:
         workspace: The project directory.
         start: Starts a server and returns "" or why it does not work; None for
             `server_start_problem`.
+        unconfined: Whether a server from the project's own tools may run without a
+            sandbox (`honesty.unconfined_project_servers`); None for that setting's
+            default.
 
     Returns:
         One finding per language with files, the language with the most files first. A
         finding is not ok in three cases. No usable server is installed. The server
-        cannot start. Or the server lies in the project and no sandbox can be started.
+        cannot start. Or the server lies in the project, no sandbox can be started, and
+        `unconfined` is off. A server that starts without a sandbox is ok; its detail says
+        so, and its advice says what would confine it.
         The list is empty if the directory is no git repository or has no file of these
         languages.
     """
     start = start or server_start_problem
+    if unconfined is None:
+        unconfined = Config().honesty.unconfined_project_servers
     findings: list[Finding] = []
     no_sandbox: str | None = None
     counts = project_languages(workspace)
@@ -1132,20 +1142,25 @@ def language_server_findings(
             continue
         shown = " ".join(found.command)
         own_bin = Path(found.command[0]).parent if found.own else None
+        bare = ""
         if found.own:
             if no_sandbox is None:
                 no_sandbox = server_launch.sandbox_problem(workspace)
-            if no_sandbox:
+            if no_sandbox and not unconfined:
                 findings.append(
                     Finding(
                         name,
                         False,
                         f"{count} file(s), `{shown}` is installed in the project, but a "
                         f"session does not start it without a sandbox ({no_sandbox})",
-                        "Install bubblewrap, or the server outside the project, on the path.",
+                        f"{server_launch.sandbox_remedy(no_sandbox)}, set "
+                        "honesty.unconfined_project_servers to true, or install the server "
+                        "outside the project, on the path.",
                     )
                 )
                 continue
+            if no_sandbox:
+                bare = f", without a sandbox ({no_sandbox})"
         problem = start(found.command, workspace, own_bin)
         if problem:
             findings.append(
@@ -1157,7 +1172,16 @@ def language_server_findings(
                 )
             )
         else:
-            findings.append(Finding(name, True, f"{count} file(s), `{shown}` starts{passed}"))
+            findings.append(
+                Finding(
+                    name,
+                    True,
+                    f"{count} file(s), `{shown}` starts{bare}{passed}",
+                    f"{server_launch.sandbox_remedy(no_sandbox or '')} to confine it."
+                    if bare
+                    else "",
+                )
+            )
     return findings
 
 

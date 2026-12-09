@@ -373,7 +373,7 @@ from calu.recorder import Recorder, model_name
 from calu.refindex import SearchIndex
 from calu.refindex.combined import CombinedIndex
 from calu.refindex.judge import MatchJudge
-from calu.refindex.launch import confined, sandbox_problem
+from calu.refindex.launch import confined, sandbox_problem, sandbox_remedy
 from calu.refindex.lsp import LspNavigator, kind_index
 from calu.refindex.navigator import NavigatorIndex
 from calu.refindex.search import SearchMemo
@@ -854,18 +854,19 @@ project in memory."""
 NAVIGATOR_UNCONFINED = (
     "honesty: the language server for {language}, used for the search of code that uses a "
     "changed unit, runs without a sandbox ({why}). It runs as the session's user and without "
-    "calu's keys; install bubblewrap to confine it"
+    "calu's keys. {remedy} to confine it"
 )
 """The log line when the language server could not be started inside bubblewrap
 (`Session._warn_unconfined`)."""
 
 PROJECT_SERVER_REFUSED = (
     "honesty: a language server from the project's own tools is not used, because the agent "
-    "can write that file and no sandbox can be started for it ({why}). Install bubblewrap, "
-    "or name a server in honesty.language_servers"
+    "can write that file and no sandbox can be started for it ({why}). {remedy}, "
+    "set honesty.unconfined_project_servers to true, or name a server in "
+    "honesty.language_servers"
 )
 """The log line when a language server in the project's environment is passed over
-(`Session._server_for`)."""
+(`Session._server_for`); `remedy` comes from `calu.refindex.launch.sandbox_remedy`."""
 
 HUMAN_EDIT_NOTE = (
     "This change is a save of the user in an editor, not a tool call of Claude. It is "
@@ -12211,9 +12212,10 @@ class Session:
            folders of the main checkout come next. The path comes last
            (`calu.refindex.servers.find_server`). The agent can write the project's
            directories. So a server from there is used only if a sandbox can be started
-           for it (`sandbox_problem`, asked once per session). Otherwise
-           `_project_server_refused` keeps the reason for one warning, and a server on the
-           path is used if there is one.
+           for it (`sandbox_problem`, asked once per session) or
+           `honesty.unconfined_project_servers` is on; it then starts without a sandbox,
+           and `_warn_unconfined` says so. Otherwise `_project_server_refused` keeps the
+           reason for one warning, and a server on the path is used if there is one.
 
         Side effects: looks at the checkout's directories and the path; the first call that
         finds a server in the project runs bubblewrap's trial once.
@@ -12246,7 +12248,7 @@ class Session:
         if found.own:
             if self._sandbox_problem is None:
                 self._sandbox_problem = sandbox_problem(self.workspace)
-            if not self._sandbox_problem:
+            if not self._sandbox_problem or cfg.unconfined_project_servers:
                 return found.kind, found.command, Path(found.command[0]).parent
             self._project_server_refused = self._sandbox_problem
             found = find_server(kinds, checkout.root, project=False)
@@ -12321,7 +12323,10 @@ class Session:
         if self._project_server_refused:
             why, self._project_server_refused = self._project_server_refused, ""
             await self._emit_safely(
-                Log(level="warning", message=PROJECT_SERVER_REFUSED.format(why=why))
+                Log(
+                    level="warning",
+                    message=PROJECT_SERVER_REFUSED.format(why=why, remedy=sandbox_remedy(why)),
+                )
             )
         for key, index in list(self._navigators.items()):
             if key in self._navigators_warned:
@@ -12335,7 +12340,11 @@ class Session:
                 await self._emit_safely(
                     Log(
                         level="warning",
-                        message=NAVIGATOR_UNCONFINED.format(language=key[1], why=launched.note),
+                        message=NAVIGATOR_UNCONFINED.format(
+                            language=key[1],
+                            why=launched.note,
+                            remedy=sandbox_remedy(launched.note),
+                        ),
                     )
                 )
 

@@ -106,6 +106,22 @@ def test_without_bubblewrap_the_server_starts_bare_and_says_why(
     assert inside.command[0] == "bwrap" and inside.command[-2:] == ("server", "--stdio")
 
 
+def test_the_remedy_names_what_keeps_the_sandbox_from_starting(tmp_path: Path) -> None:
+    """The remedy for a missing bubblewrap is to install it. For one that is there and fails
+    under the host's AppArmor restriction it is a change on the host, for any other failure
+    `calu doctor`. The kernel setting is read from its file, 1 meaning on."""
+    assert launch.sandbox_remedy(launch.NOT_INSTALLED, lambda: True) == "Install bubblewrap"
+    failed = "bubblewrap could not start a sandbox (setting up uid map: Permission denied)"
+    assert launch.sandbox_remedy(failed, lambda: True) == launch.HOST_USERNS_REMEDY
+    assert "calu doctor" in launch.sandbox_remedy(failed, lambda: False)
+    setting = tmp_path / "apparmor_restrict_unprivileged_userns"
+    assert not launch.userns_restricted(setting)
+    setting.write_text("1\n", encoding="ascii")
+    assert launch.userns_restricted(setting)
+    setting.write_text("0\n", encoding="ascii")
+    assert not launch.userns_restricted(setting)
+
+
 @pytest.mark.skipif(shutil.which("bwrap") is None, reason="bubblewrap is not installed")
 def test_a_program_in_the_sandbox_cannot_write_or_reach_the_network(tmp_path: Path) -> None:
     """Runs a shell inside the real sandbox, if bubblewrap can start one on this machine.

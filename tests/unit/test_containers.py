@@ -218,6 +218,29 @@ def test_a_container_without_user_namespaces_is_told_that_only_a_new_one_helps()
     assert "the container has no such user" in text
 
 
+def test_the_hosts_user_namespace_restriction_is_named_with_its_fixes_on_the_host() -> None:
+    """Under `kernel.apparmor_restrict_unprivileged_userns` the container's own options do
+    not help: join names the host's setting and the AppArmor profile, and offers no
+    bubblewrap. The probe line `restrict=1` sets the flag."""
+    run, _ = scripted(PROBE + "restrict=1\n", INSPECTED)
+    found = containers.inspect("mydev", run)
+    assert found.host_restricts_userns and found.userns == "no"
+    restricted = container(programs=frozenset({"bash"}), userns="no", host_restricts_userns=True)
+    assert containers.missing_programs(restricted, bundled=True) == []
+    text = "\n".join(containers.sandbox_notes(restricted, []))
+    assert "apparmor_restrict_unprivileged_userns=0" in text and "userns," in text
+    assert "seccomp=unconfined" not in text and "calu setup --no-sandbox" in text
+    assert not containers.inspect("mydev", scripted(PROBE, INSPECTED)[0]).host_restricts_userns
+
+
+def test_the_probe_maps_a_uid_as_an_unprivileged_user() -> None:
+    """Creating a user namespace succeeds under the host's restriction; writing its uid map
+    does not. So the probe maps one, as nobody where `setpriv` is there."""
+    assert "unshare --user --map-root-user true" in containers.PROBE_SCRIPT
+    assert "setpriv --reuid=65534" in containers.PROBE_SCRIPT
+    assert "apparmor_restrict_unprivileged_userns" in containers.PROBE_SCRIPT
+
+
 def test_join_run_a_second_time_changes_only_what_is_not_right() -> None:
     """After a first join the container is on the network and has calu; a second join
     renews the login (a new password, for one) and checks again."""

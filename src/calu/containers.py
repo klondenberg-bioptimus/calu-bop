@@ -180,7 +180,11 @@ class Container:
     package_manager: str | None = None
     """apt-get, dnf or apk; None for none of them."""
     userns: str = "unknown"
-    """Whether a user namespace can be created there: "yes", "no" or "unknown"."""
+    """Whether an unprivileged user can create a user namespace there and map its uid in
+    it: "yes", "no" or "unknown"."""
+    host_restricts_userns: bool = False
+    """Whether the host's kernel has `kernel.apparmor_restrict_unprivileged_userns` on, which
+    leaves an unconfined process no capabilities in a user namespace it creates."""
     users: tuple[str, ...] = ()
     """The login names with a uid from 1000 to 59999: the unprivileged users."""
 
@@ -192,17 +196,26 @@ for t in claude socat bwrap curl bash tmux; do
 done
 [ -x "$HOME/.local/bin/claude" ] && echo has=claude
 for p in apt-get dnf apk; do command -v "$p" >/dev/null 2>&1 && { echo "pkg=$p"; break; }; done
+nobody=
+command -v setpriv >/dev/null 2>&1 && nobody="setpriv --reuid=65534 --regid=65534 --clear-groups"
 if command -v unshare >/dev/null 2>&1; then
-  if unshare --user true 2>/dev/null; then echo userns=yes; else echo userns=no; fi
+  if (cd / && $nobody unshare --user --map-root-user true) 2>/dev/null
+  then echo userns=yes; else echo userns=no; fi
 elif command -v bwrap >/dev/null 2>&1; then
-  if bwrap --ro-bind / / true 2>/dev/null; then echo userns=yes; else echo userns=no; fi
+  if (cd / && $nobody bwrap --ro-bind / / true) 2>/dev/null
+  then echo userns=yes; else echo userns=no; fi
 fi
+r=$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null) && echo "restrict=$r"
 awk -F: '$3 >= 1000 && $3 < 60000 {print "user=" $1}' /etc/passwd 2>/dev/null
 true
 """
 """Run as root in the container by `inspect`: prints one `key=value` line per finding and
-changes nothing. `unshare --user true` (or, without unshare, the smallest bubblewrap sandbox)
-shows whether user namespaces can be created, which Claude Code's sandbox needs."""
+changes nothing. It shows whether user namespaces can be used, which Claude Code's sandbox
+needs: `unshare --user --map-root-user true` (or, without unshare, the smallest bubblewrap
+sandbox) as the user nobody, through `setpriv` where that exists, else as root. Mapping a
+uid matters: under the host's AppArmor restriction (`restrict=1`, read from the kernel
+setting the container shares with the host) a user namespace can be created, but its uid
+map cannot be written."""
 
 
 def inspect(name: str, run: Runner) -> Container:
@@ -259,6 +272,7 @@ def inspect(name: str, run: Runner) -> Container:
         programs=frozenset(values.get("has", [])),
         package_manager=(values.get("pkg") or [None])[0],
         userns=userns if userns in ("yes", "no") else "unknown",
+        host_restricts_userns=(values.get("restrict") or [""])[0] == "1",
         users=tuple(values.get("user", [])),
     )
 
@@ -597,13 +611,26 @@ def sandbox_notes(container: Container, installing: Sequence[str]) -> list[str]:
     """
     have = container.programs | set(installing)
     if container.userns == "no":
-        lines = [
-            f"{container.name} has no user namespaces, so Claude Code's sandbox cannot start "
-            "in it. Only a new container changes that: create it again with `--security-opt "
-            "seccomp=unconfined` (on a host with AppArmor also `--security-opt "
-            "apparmor=unconfined`), or switch the sandbox off (`calu setup --no-sandbox`, or "
-            "`calu config set claude.sandbox.enabled false --project NAME`)"
-        ]
+        if container.host_restricts_userns:
+            first = (
+                f"{container.name} has no usable user namespaces, so Claude Code's sandbox "
+                "cannot start in it: the host's kernel has "
+                "`kernel.apparmor_restrict_unprivileged_userns` on, which no option of the "
+                "container lifts. On the host, set it to 0 (`sysctl "
+                "kernel.apparmor_restrict_unprivileged_userns=0`, for the whole host), or load "
+                "an AppArmor profile that allows `userns,` and create the container again with "
+                "`--security-opt apparmor=PROFILE`. Or switch the sandbox off (`calu setup "
+                "--no-sandbox`, or `calu config set claude.sandbox.enabled false --project NAME`)"
+            )
+        else:
+            first = (
+                f"{container.name} has no user namespaces, so Claude Code's sandbox cannot "
+                "start in it. Only a new container changes that: create it again with "
+                "`--security-opt seccomp=unconfined` (on a host with AppArmor also "
+                "`--security-opt apparmor=unconfined`), or switch the sandbox off (`calu setup "
+                "--no-sandbox`, or `calu config set claude.sandbox.enabled false --project NAME`)"
+            )
+        lines = [first]
         if not container.users:
             lines.append(
                 "with everything as root and the sandbox off, only Claude Code's permission "

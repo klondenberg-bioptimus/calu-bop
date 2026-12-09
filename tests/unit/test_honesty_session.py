@@ -39,6 +39,7 @@ from calu.protocol.messages import (
     TurnResult,
     UserInput,
 )
+from calu.refindex.launch import NOT_INSTALLED
 from calu.session import MARKER_UNCHANGED, Session, SessionError
 from calu.store import MemorySessionStore
 from calu.testing import (
@@ -2319,8 +2320,9 @@ async def test_the_language_server_is_chosen_by_language_from_settings_project_o
     """The server follows the file's language. A command in `honesty.language_servers` (or,
     for Python, in `honesty.dependents_navigator`) is used as it is. Without one, and unless
     `honesty.dependents_navigator_auto` is off: the language's usual server from the
-    project's own tools if a sandbox can be started, else the one on the path. A server in
-    the project is passed over without a sandbox, and the reason is kept for a warning.
+    project's own tools if a sandbox can be started or `unconfined_project_servers` is on
+    (the default), else the one on the path. With that setting off, a server in the
+    project is passed over without a sandbox, and the reason is kept for a warning.
     Starts no server; creates an empty file in the test repository's `.venv/bin`, and an
     empty `tsserver.js` where typescript-language-server looks for the project's
     TypeScript, without which that server is passed over."""
@@ -2361,14 +2363,21 @@ async def test_the_language_server_is_chosen_by_language_from_settings_project_o
     own, _rec, _store = await session_on(repo, [], dependents_navigator_auto=True)
     assert own._server_for("a.py")[1:] == ((str(server), "--stdio"), server.parent)
     assert own._project_server_refused == ""
-    monkeypatch.setattr("calu.session.sandbox_problem", lambda root: "bwrap is not installed")
-    bare, rec, _store = await session_on(repo, [], dependents_navigator_auto=True)
+    monkeypatch.setattr("calu.session.sandbox_problem", lambda root: NOT_INSTALLED)
+    unconfined, _rec, _store = await session_on(repo, [], dependents_navigator_auto=True)
+    assert unconfined._server_for("a.py")[1:] == ((str(server), "--stdio"), server.parent)
+    assert unconfined._project_server_refused == ""
+    bare, rec, _store = await session_on(
+        repo, [], dependents_navigator_auto=True, unconfined_project_servers=False
+    )
     assert bare._server_for("a.py")[1:] == (("basedpyright-langserver", "--stdio"), None)
     await bare._warn_unconfined()
     assert "a language server from the project's own tools is not used" in logs(rec)
-    assert "bwrap is not installed" in logs(rec)
+    assert NOT_INSTALLED in logs(rec) and "Install bubblewrap, set honesty." in logs(rec)
     monkeypatch.setattr("calu.refindex.servers.shutil.which", lambda name: None)
-    none, _rec, _store = await session_on(repo, [], dependents_navigator_auto=True)
+    none, _rec, _store = await session_on(
+        repo, [], dependents_navigator_auto=True, unconfined_project_servers=False
+    )
     assert command(none, "a.py") == () and command(none, "src/lib.rs") == ()
 
 

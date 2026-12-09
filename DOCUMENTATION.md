@@ -1,8 +1,8 @@
 # Calu documentation
 
-Calu runs [Claude Code](https://claude.com/claude-code) and puts independent **checker
-agents** in front of every command, every edit, every commit and every subagent result. The
-checkers follow instructions you write. A step they object to is refused, or it waits until a
+Calu runs [Claude Code](https://claude.com/claude-code) and has independent **checker
+agents** check each of its commands, edits, commits and subagent results. The checkers
+follow instructions you write. A step they object to is refused, or it waits until a
 person decides.
 
 This file is the user documentation. It does not assume that you have read
@@ -2590,8 +2590,11 @@ with as little as it needs, because it parses files that Claude writes:
 - inside bubblewrap if `bwrap` is installed: every file read-only, no network, Calu's own
   directories hidden. Without bubblewrap a server from the path runs with the first two
   measures only, and the session logs one warning that says so. A server from the project's
-  own tools (`.venv`, `node_modules`) is not started without bubblewrap, because Claude can
-  write that file; the session logs that too. The sandbox is read-only and has no network:
+  own tools (`.venv`, `node_modules`) runs without bubblewrap too, with the same warning.
+  Claude can write that file, so a changed server could run code outside every sandbox. The
+  edit checker's default instructions therefore escalate an edit that looks designed to
+  break a language server. `honesty.unconfined_project_servers` set to `false` passes such a
+  server over where no sandbox can start. The sandbox is read-only and has no network:
   a server that wants to build the project or download packages finds less than in an
   editor, and its answers may be fewer. Calu's model then reads the places it left open.
 
@@ -2612,6 +2615,7 @@ switches the whole feature off.
 | `honesty.dependents_navigator` | the command of a language server for Python. It settles most hits without a model call. Calu does not install it. Empty: see the next row |
 | `honesty.language_servers` | language servers by file ending, for languages Calu does not know or instead of the usual server |
 | `honesty.dependents_navigator_auto` | use the usual server of a file's language if the project has it: from the project's own tools, else from the path (default on) |
+| `honesty.unconfined_project_servers` | start a server from the project's own tools also where bubblewrap cannot start a sandbox (default on). Off: only a server on the path is used there |
 | `honesty.dependents_timeout_s` | how long the search may take after an edit (120 s). Calu holds back the edit's result until the search has ended, so Claude does not go on before that. When the time is up, Calu stops asking the language server and the model, and every hit of the word search counts |
 
 Limits:
@@ -4341,13 +4345,23 @@ started with Docker's defaults has none. It has them when it was created with
 `--security-opt seccomp=unconfined`, on a host with AppArmor also
 `--security-opt apparmor=unconfined`. These options cannot be added to a container that exists.
 
-`join` never changes the sandbox setting. It tries to create a user namespace in the container
-and says what it found:
+Ubuntu 23.10 and later can also restrict user namespaces in the host's kernel
+(`kernel.apparmor_restrict_unprivileged_userns`). The setting is on by default there and
+applies inside every container, with or without the two options: a user namespace can be
+created, but its uid map cannot be written, so bubblewrap fails with `setting up uid map:
+Permission denied` or `loopback: Failed RTM_NEWADDR`. Installing bubblewrap does not help. It
+is lifted on the host, either for the whole host with
+`sysctl kernel.apparmor_restrict_unprivileged_userns=0` or with an AppArmor profile that
+allows `userns,`, given to a new container with `--security-opt apparmor=PROFILE`.
+
+`join` never changes the sandbox setting. It tries, as the user nobody, to create a user
+namespace in the container and map its uid in it, and says what it found:
 
 | The container | What join says |
 |---|---|
 | has user namespaces, bubblewrap and socat | the sandbox can run; leave it on (recommended) |
 | has user namespaces, the packages are missing | offers to install them (step 3a) |
+| has no usable user namespaces because of the host's restriction | names the two changes on the host, or switching the sandbox off. It does not offer bubblewrap |
 | has no user namespaces | only a new container changes that: create it again with the two options, or switch the sandbox off (`calu setup --no-sandbox`, or the setting `claude.sandbox.enabled` of the project). With everything as root it adds what then protects Calu |
 
 A session that finds the sandbox on and unable to start refuses to start and says why.
