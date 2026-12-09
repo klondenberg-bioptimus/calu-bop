@@ -4272,7 +4272,7 @@ After it upgraded the host, `calu upgrade` goes through the recorded containers:
 |---|---|
 | runs, with another Calu than the host's new one | offered: one question for all of them; on yes each gets `install.sh` of the host's new commit, run as root in it (step 3 of `join`) |
 | runs, with the host's new Calu | says it is up to date |
-| exists and does not run | names it and keeps it in the record; start it and run `calu upgrade --containers` |
+| exists and does not run | names it and keeps it in the record; it does not start it. Once it runs, `calu upgrade --containers` installs Calu there |
 | is gone, or its name belongs to a new container (another id) | forgets it; `join` records a new container again |
 
 ```bash
@@ -4282,9 +4282,11 @@ sudo calu upgrade --no-containers    # only the host
 sudo calu upgrade --dry-run          # also lists the recorded containers
 ```
 
-Without a terminal the answer is no. The upgrade changes nothing else in a container: the
-network, the logins and the keys stay. A `calu serve` that runs there keeps the old code until
-it starts again (`calu container serve NAME --stop`, then start it and type the password).
+The question names them as Docker containers ("Install calu at … in the Docker container
+mydev too?"). Without a terminal the answer is no. The upgrade never stops, starts or removes a
+container, and it changes nothing else in one: the network, the logins and the keys stay. A
+`calu serve` that runs there keeps the old code until you restart that server in its tmux
+session (Ctrl-C there, start it again, type the password); the container keeps running.
 Apply the migrations on the host first if the new commit has any (`calu db migrate`).
 `calu container join NAME` still installs the host's commit as well.
 

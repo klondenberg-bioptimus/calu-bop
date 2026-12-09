@@ -707,21 +707,28 @@ class Recorded:
     """`calu --version` in it now, for a running container; "" otherwise."""
 
     def line(self) -> str:
-        """Describe the container for `calu upgrade`.
+        """Describe the container for `calu upgrade`, named as a Docker container.
 
         Returns:
-            Its name and state in a few words.
+            "Docker container NAME" and its state in a few words. Nothing here tells the
+            person to stop, start or remove a container.
         """
-        name = self.entry.name
+        name = f"Docker container {self.entry.name}"
         if self.state == "outdated":
             return f"{name}: {self.calu or 'no calu'}"
         if self.state == "current":
             return f"{name}: up to date ({self.calu})"
         if self.state == "stopped":
-            return f"{name}: does not run; start it (`docker start {name}`) and upgrade again"
+            return (
+                f"{name}: not running, left as it is; once it runs, `calu upgrade --containers` "
+                "installs calu there"
+            )
         if self.state == "gone":
             return f"{name}: no longer exists; forgotten"
-        return f"{name}: is another container now; forgotten (`calu container join {name}`)"
+        return (
+            f"{name}: the name belongs to another container now; forgotten "
+            f"(`calu container join {self.entry.name}` records it)"
+        )
 
 
 def survey(found: Sequence[Installed], wanted: str, run: Runner) -> list[Recorded]:

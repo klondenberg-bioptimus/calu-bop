@@ -164,7 +164,9 @@ def test_upgrade_installs_the_new_commit_in_the_running_recorded_container(
     assert sorted(found) == ["down", "up"]
     assert (found["up"].ref, found["up"].calu) == (NEW_COMMIT, NEW)
     out = capsys.readouterr().out
-    assert "down: does not run" in out and "calu container serve up --stop" in out
+    assert "Docker container down: not running, left as it is" in out
+    assert "Docker container up has " + NEW in out and "container keeps running" in out
+    assert "--stop" not in out and "docker st" not in out
 
 
 def test_upgrade_without_a_terminal_or_with_no_containers_installs_nothing(
@@ -178,3 +180,20 @@ def test_upgrade_without_a_terminal_or_with_no_containers_installs_nothing(
     assert "upgrade --containers" in capsys.readouterr().out
     docker, _ = upgrade_with(["--no-containers"], tmp_path, monkeypatch)
     assert docker.seen == []
+
+
+def test_the_question_names_a_docker_container(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A container's name alone could be anything; the question says it is a Docker container."""
+    registry_of_four()
+    asked: list[str] = []
+
+    def answer(prompt: str, default: str | None, flag: str) -> str:
+        """Record the question and answer no."""
+        asked.append(prompt)
+        return "no"
+
+    monkeypatch.setattr(cli, "ask", answer)
+    upgrade_with([], tmp_path, monkeypatch)
+    assert asked == [f"Install calu at {NEW_COMMIT[:12]} in the Docker container up too? yes/no"]

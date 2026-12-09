@@ -2951,11 +2951,12 @@ def _upgrade_containers(
 
     Reads the file registry (`calu.container_registry`) and asks Docker about each recorded
     container (`containers.survey`). Gone or replaced ones are forgotten; stopped ones are
-    named and kept. The running ones with another calu are offered in one question
+    named and kept; nothing here stops, starts or removes a container. The running ones
+    with another calu are offered in one question, which calls them Docker containers
     (`--containers` answers yes, `--no-containers` no; without a terminal the answer is no).
     On yes each gets step 3 of the join: `install.sh` of the new commit, run as root in the
-    container. A `calu serve` that runs there keeps the old code until it is started again,
-    which the output says.
+    container. A `calu serve` that runs there keeps the old code until the person restarts
+    that server in its tmux session, which the output says; the container keeps running.
 
     Side effects: runs `<prefix>/bin/calu --version` (`_installed_version_line`), docker
     commands, one download of `install.sh` per container upgraded, the installer in each,
@@ -2996,7 +2997,7 @@ def _upgrade_containers(
         return
     for result in results:
         if result.state != "outdated":
-            print(f"calu upgrade: container {result.line()}")
+            print(f"calu upgrade: {result.line()}")
     try:
         container_registry.forget(
             path, [r.entry.name for r in results if r.state in ("gone", "replaced")]
@@ -3007,8 +3008,9 @@ def _upgrade_containers(
     if not outdated:
         return
     for result in outdated:
-        print(f"calu upgrade: container {result.line()}")
-    names = ", ".join(result.entry.name for result in outdated)
+        print(f"calu upgrade: {result.line()}")
+    listed = ", ".join(result.entry.name for result in outdated)
+    names = f"the Docker container{'s' if len(outdated) > 1 else ''} {listed}"
     agreed = bool(args.containers)
     if not agreed:
         answer = ask(f"Install calu at {commit[:12]} in {names} too? yes/no", "no", "--containers")
@@ -3027,7 +3029,7 @@ def _upgrade_containers(
             step = containers.install_step(name, source, commit, installer)
             containers.carry_out(containers.Plan(steps=(step,)), docker, print)
         except containers.ContainerError as exc:
-            print(f"calu upgrade: {name}: {exc}", file=sys.stderr)
+            print(f"calu upgrade: Docker container {name}: {exc}", file=sys.stderr)
             failed.append(name)
             continue
         line = containers.installed_line(name, docker)
@@ -3036,12 +3038,16 @@ def _upgrade_containers(
         except container_registry.RegistryError as exc:
             print(f"WARNING: {exc}", file=sys.stderr)
         print(
-            f"calu upgrade: {name} has {line or 'an unknown calu'}. A `calu serve` running "
-            f"there still runs the old code: `calu container serve {name} --stop`, then start "
-            "it again (it asks the user password)"
+            f"calu upgrade: Docker container {name} has {line or 'an unknown calu'}. The "
+            "container keeps running. A `calu serve` in it still runs the old code until you "
+            "restart that server in its tmux session (Ctrl-C there, start it again, type the "
+            "user password)"
         )
     if failed:
-        raise CliError(f"calu was not upgraded in {', '.join(failed)}; see the output above")
+        raise CliError(
+            f"calu was not upgraded in the Docker container(s) {', '.join(failed)}; see the "
+            "output above"
+        )
 
 
 def _workspace_and_prompt(args: argparse.Namespace) -> tuple[Path, str | None]:
