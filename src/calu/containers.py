@@ -17,6 +17,10 @@ network and reaches it as `calu-db:5432`:
        a user password (else: keys in the database)
     6  calu doctor                              ──►  its report
     7  a row of `containers`                         (the caller, with the user login)
+       and an entry of the file registry             (the caller, `calu.container_registry`)
+
+`calu upgrade` uses `survey` and `install_step` for the recorded containers: which still
+exist with another calu than the host's new one, and the same step 3 for them.
 
 A container on the host's network (`--network host`) cannot be connected to another network.
 For it, step 2 is left out, and the login of step 4 is for 127.0.0.1 on the port the host
@@ -38,8 +42,10 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from importlib import metadata
+from typing import Literal
 
 from calu import logins
+from calu.container_registry import Installed
 from calu.credentials import KdfParams, encrypt_entry, plain_entry, wipe
 from calu.db import Db
 from calu.db.local import DockerNames, loopback_login, network_login
@@ -618,6 +624,143 @@ def sandbox_notes(container: Container, installing: Sequence[str]) -> list[str]:
     ]
 
 
+def install_step(name: str, source: str, ref: str, installer: str) -> Step:
+    """Build step 3: `install.sh` run as root in the container, from standard input.
+
+    Args:
+        name: The container.
+        source: The repository to install calu from.
+        ref: The branch, tag or commit.
+        installer: The text of `install.sh`.
+
+    Returns:
+        The step; nothing is run.
+    """
+    args = _exec(
+        name,
+        "env",
+        "CALU_INSTALL_NONINTERACTIVE=1",
+        "bash",
+        "-s",
+        "--",
+        "--source",
+        source,
+        "--ref",
+        ref,
+        stdin=True,
+    )
+    return Step(
+        "3",
+        f"install calu ({source} at {ref}) in {name} as root; this takes a few minutes",
+        tuple(args),
+        stdin=installer,
+        hint="the installer needs network access to GitHub and PyPI in the container; "
+        "without it, install calu there yourself in the host's version and run "
+        "`calu container join` again",
+    )
+
+
+def installed_line(name: str, run: Runner) -> str:
+    """Ask a running container which calu it has.
+
+    Side effect: runs `calu --version` in the container as root (`docker exec`).
+
+    Args:
+        name: The container.
+        run: Runs the command.
+
+    Returns:
+        The line `calu --version` printed; "" when it failed or printed nothing.
+    """
+    done = run(_exec(name, "calu", "--version"), None)
+    lines = done.stdout.strip().splitlines() if done.returncode == 0 else []
+    return lines[-1].strip() if lines else ""
+
+
+COMMIT_PATTERN = re.compile(r"\(commit ([0-9a-f]{7,40})\)")
+"""The commit in a line of `calu --version`."""
+
+
+def commit_of(line: str) -> str | None:
+    """Read the commit from a line of `calu --version`.
+
+    Args:
+        line: The line, e.g. "calu 0.1.0 (commit 533d5d5b...)".
+
+    Returns:
+        The commit, or None when the line names none.
+    """
+    found = COMMIT_PATTERN.search(line)
+    return found[1] if found else None
+
+
+@dataclass(frozen=True)
+class Recorded:
+    """What `survey` found about one container of the registry."""
+
+    entry: Installed
+    state: Literal["outdated", "current", "stopped", "gone", "replaced"]
+    """`outdated`: it runs, and its calu is not the given version; `current`: it is;
+    `stopped`: it does not run; `gone`: Docker has no container of that name; `replaced`:
+    the name belongs to a container with another id."""
+    calu: str = ""
+    """`calu --version` in it now, for a running container; "" otherwise."""
+
+    def line(self) -> str:
+        """Describe the container for `calu upgrade`.
+
+        Returns:
+            Its name and state in a few words.
+        """
+        name = self.entry.name
+        if self.state == "outdated":
+            return f"{name}: {self.calu or 'no calu'}"
+        if self.state == "current":
+            return f"{name}: up to date ({self.calu})"
+        if self.state == "stopped":
+            return f"{name}: does not run; start it (`docker start {name}`) and upgrade again"
+        if self.state == "gone":
+            return f"{name}: no longer exists; forgotten"
+        return f"{name}: is another container now; forgotten (`calu container join {name}`)"
+
+
+def survey(found: Sequence[Installed], wanted: str, run: Runner) -> list[Recorded]:
+    """Find which recorded containers still exist, run, and have another calu than `wanted`.
+
+    Side effects: runs `docker inspect` for each entry and `calu --version` as root in each
+    one that runs and is still the recorded container.
+
+    Args:
+        found: The registry's entries (`calu.container_registry.entries`).
+        wanted: The line `calu --version` prints for the version they should have.
+        run: Runs the commands.
+
+    Returns:
+        One result per entry, in their order.
+
+    Raises:
+        ContainerError: If docker is missing, or a running container cannot be inspected or
+            looked into (`inspect`).
+    """
+    results: list[Recorded] = []
+    for entry in found:
+        try:
+            container = inspect(entry.name, run)
+        except ContainerError as exc:
+            if not str(exc).startswith("Docker has no container"):
+                raise
+            results.append(Recorded(entry, "gone"))
+            continue
+        if container.id != entry.id:
+            results.append(Recorded(entry, "replaced"))
+        elif not container.running:
+            results.append(Recorded(entry, "stopped"))
+        else:
+            line = installed_line(entry.name, run)
+            results.append(Recorded(entry, "current" if line == wanted else "outdated", line))
+    return results
+
+
 def plan_join(container: Container, given: JoinInput) -> Plan:
     """Build steps 2 to 6 of `calu container join` (section 5.2).
 
@@ -667,30 +810,8 @@ def plan_join(container: Container, given: JoinInput) -> Plan:
             raise ContainerError(
                 f"{name} has no bash, which calu's installer needs; install bash in it first"
             )
-        args = _exec(
-            name,
-            "env",
-            "CALU_INSTALL_NONINTERACTIVE=1",
-            "bash",
-            "-s",
-            "--",
-            "--source",
-            str(given.install.source),
-            "--ref",
-            str(given.install.ref),
-            stdin=True,
-        )
         steps.append(
-            Step(
-                "3",
-                f"install calu ({given.install.source} at {given.install.ref}) in {name} as "
-                "root; this takes a few minutes",
-                tuple(args),
-                stdin=given.installer,
-                hint="the installer needs network access to GitHub and PyPI in the "
-                "container; without it, install calu there yourself in the host's version and "
-                "run `calu container join` again",
-            )
+            install_step(name, str(given.install.source), str(given.install.ref), given.installer)
         )
     else:
         notes.append(f"step 3: {given.install.note}")

@@ -21,3 +21,20 @@ def no_user_settings(tmp_path_factory: pytest.TempPathFactory, monkeypatch) -> P
     home = tmp_path_factory.mktemp("home")
     monkeypatch.setattr(SdkRunner, "home", home)
     return home
+
+
+@pytest.fixture(autouse=True)
+def isolated_container_registry(tmp_path_factory: pytest.TempPathFactory, monkeypatch) -> Path:
+    """Point the registry of joined containers at a file of the test's own.
+
+    `calu container join` and `calu upgrade` read and write it; without this a test would
+    change the registry in the state directory of whoever runs the tests.
+
+    Returns:
+        The registry file's path; it does not exist until a test writes it.
+    """
+    from calu import container_registry
+
+    path = tmp_path_factory.mktemp("state") / "calu" / container_registry.FILE_NAME
+    monkeypatch.setattr(container_registry, "default_path", lambda: path)
+    return path

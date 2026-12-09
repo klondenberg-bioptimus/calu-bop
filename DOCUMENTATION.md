@@ -147,7 +147,9 @@ client. Two ways to install it:
   recorded; `--dry-run` only prints what it would run. An installation made before the
   record existed takes its repository and branch from uv's `direct_url.json`. A checkout
   (an editable install) is updated with git instead. Running the script again by hand still
-  works. **Remove:** `sudo calu uninstall` (or `calu uninstall`
+  works. Afterwards `calu upgrade` offers to install the same commit in the containers
+  `calu container join` installed Calu in ([after an upgrade](#after-an-upgrade-the-joined-containers)).
+  **Remove:** `sudo calu uninstall` (or `calu uninstall`
   for your own installation) removes Calu, its logins, its state and its local database, and
   keeps the programs the script installed ([remove Calu](#upgrading-and-starting-over)).
 - Without the script: `uv tool install git+https://github.com/kadeng/calu` for your user.
@@ -4255,7 +4257,36 @@ pushed to, at the commit `calu --version` prints (it must be pushed):
 calu container join mydev --calu-source https://github.com/you/calu --calu-ref <commit>
 ```
 
-After `calu upgrade` on the host, run `join` again: it installs the new commit.
+### After an upgrade: the joined containers
+
+`join` records each container it installed Calu in, with Docker's id, the repository, the
+commit and what `calu --version` printed there afterwards. The record is a file in Calu's
+state directory, `/var/lib/calu/containers.json` for the root installation
+(`~/.local/state/calu/containers.json` for your own). It holds no secret. Calu reads it only
+while the file is the reading user's alone to write, because root runs an installer in each
+container it names.
+
+After it upgraded the host, `calu upgrade` goes through the recorded containers:
+
+| The container | What `calu upgrade` does |
+|---|---|
+| runs, with another Calu than the host's new one | offered: one question for all of them; on yes each gets `install.sh` of the host's new commit, run as root in it (step 3 of `join`) |
+| runs, with the host's new Calu | says it is up to date |
+| exists and does not run | names it and keeps it in the record; start it and run `calu upgrade --containers` |
+| is gone, or its name belongs to a new container (another id) | forgets it; `join` records a new container again |
+
+```bash
+sudo calu upgrade                    # asks before it installs in the containers
+sudo calu upgrade --containers       # installs there without asking
+sudo calu upgrade --no-containers    # only the host
+sudo calu upgrade --dry-run          # also lists the recorded containers
+```
+
+Without a terminal the answer is no. The upgrade changes nothing else in a container: the
+network, the logins and the keys stay. A `calu serve` that runs there keeps the old code until
+it starts again (`calu container serve NAME --stop`, then start it and type the password).
+Apply the migrations on the host first if the new commit has any (`calu db migrate`).
+`calu container join NAME` still installs the host's commit as well.
 
 ### Root in the container: two arrangements
 
@@ -4641,7 +4672,7 @@ logins:
 | `calu wizard [REQUEST]` | Claude Code's own UI with Calu's setup skills (containers, configuration); you approve every step ([Calu wizard](#calu-wizard)) |
 | `calu container status\|create\|add-user\|install\|serve` | the steps of a container's setup that use only Docker and ask nothing ([the container commands](#the-container-commands)) |
 | `calu container join NAME`, `calu container list` | join a running dev container to the local database; the joined containers ([In a dev container](#in-a-dev-container)) |
-| `calu upgrade [--source URL] [--ref REF] [--dry-run]` | install Calu again from the repository and branch it was installed from (`sudo calu upgrade` for the root installation) |
+| `calu upgrade [--source URL] [--ref REF] [--dry-run] [--containers \| --no-containers]` | install Calu again from the repository and branch it was installed from (`sudo calu upgrade` for the root installation), then offer the same commit to the joined containers |
 | `calu uninstall [--dry-run]` | remove Calu, its logins, state and local database from this machine (as root: the root installation) |
 
 **For programs**

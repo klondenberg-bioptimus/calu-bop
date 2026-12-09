@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from calu import cli, containers, logins
+from calu import cli, container_registry, containers, logins
 from calu.credentials import CredentialStore, decrypt_entry
 from calu.db import local as local_db
 from calu.db.target import Target
@@ -380,6 +380,7 @@ def test_join_from_the_command_line_asks_and_records(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
     host_network: bool,
+    isolated_container_registry: Path,
 ) -> None:
     """The whole command with a fake Docker, a fake download and a fake database.
 
@@ -440,6 +441,14 @@ def test_join_from_the_command_line_asks_and_records(
     )
     assert recorded and "step 7: recorded" in out
     assert "has no user namespaces" in out and "calu serve --user dev" in out
+    # The file registry for `calu upgrade`: the commit installed, from the host's source.
+    (entry,) = container_registry.entries(isolated_container_registry)
+    assert (entry.name, entry.id, entry.source, entry.ref) == (
+        "mydev",
+        INSPECTED["Id"],
+        HOST.source,
+        HOST.commit,
+    )
 
 
 def test_join_refuses_contradicting_options_and_list_takes_no_name(

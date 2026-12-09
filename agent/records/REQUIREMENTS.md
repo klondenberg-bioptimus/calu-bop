@@ -1140,6 +1140,11 @@ broken down or extended. Derived requirements and design decisions belong in
     configurable). [...] Spectator mode is VSCode extension client side transient state.
     There should be a toggle button in a suitable place." The design is in
     `agent/records/notes/spectator-mode-design.md`.
+111. Upgrading the joined containers (stated 2026-12-09): "When a container is joined and calu
+    installed itself in there, it needs to remember the container and revision it installed
+    there. If that container is still there, "calu upgrade" should offer to upgrade calu
+    inside all containers it remembers upgrading. For this we need a registry of joined
+    containers, we may put this into /etc/calu or next to the db data folder."
 
 ## Soft goals and priorities
 
