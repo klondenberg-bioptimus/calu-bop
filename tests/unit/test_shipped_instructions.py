@@ -15,7 +15,7 @@ from calu.defaults.instructions import (
     text_hash,
     without_test_triggers,
 )
-from calu.homes import short_path
+from calu.homes import tilde_path
 
 
 def shipped_table() -> dict[str, list[list[str]]]:
@@ -59,14 +59,14 @@ def test_a_stored_text_is_current_outdated_or_edited() -> None:
 def test_a_home_directory_is_written_as_a_tilde() -> None:
     me = pwd.getpwuid(__import__("os").getuid())
     host = socket.gethostname()
-    assert short_path(me.pw_dir + "/work/shop", me.pw_name, host) == "~/work/shop"
-    assert short_path(me.pw_dir, me.pw_name, None) == "~"
-    assert short_path("/srv/shop", me.pw_name, host) == "/srv/shop"
+    assert tilde_path(me.pw_dir + "/work/shop", me.pw_name, host) == "~/work/shop"
+    assert tilde_path(me.pw_dir, me.pw_name, None) == "~"
+    assert tilde_path("/srv/shop", me.pw_name, host) == "/srv/shop"
     # Another host: its user database is not readable, the usual place is assumed.
-    assert short_path("/home/dev/p", "dev", "elsewhere.example") == "~/p"
-    assert short_path("/root/p", "root", "elsewhere.example") == "~/p"
-    assert short_path("/home/ann/p", "dev", "elsewhere.example") == "/home/ann/p"
+    assert tilde_path("/home/dev/p", "dev", "elsewhere.example") == "~/p"
+    assert tilde_path("/root/p", "root", "elsewhere.example") == "~/p"
+    assert tilde_path("/home/ann/p", "dev", "elsewhere.example") == "/home/ann/p"
     root = pwd.getpwnam("root").pw_dir
     if root not in ("/", "") and me.pw_name != "root":
-        assert short_path(root + "/x", me.pw_name, host) == "~root/x"
-    assert short_path("/home/devil/p", "dev", "elsewhere.example") == "/home/devil/p"
+        assert tilde_path(root + "/x", me.pw_name, host) == "~root/x"
+    assert tilde_path("/home/devil/p", "dev", "elsewhere.example") == "/home/devil/p"

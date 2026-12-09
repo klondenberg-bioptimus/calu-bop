@@ -85,7 +85,7 @@ from calu import (
 )
 from calu.credentials import CredentialStore
 from calu.db import Db
-from calu.homes import short_path
+from calu.homes import tilde_path
 from calu.protocol.client import RequestFailed, connect
 from calu.protocol.messages import (
     CLOSE_SERVER_TOKEN_REVOKED,
@@ -131,9 +131,9 @@ def _prose(text: str) -> Markup:
 
 
 TEMPLATES.env.filters["prose"] = _prose
-TEMPLATES.env.filters["home"] = short_path
+TEMPLATES.env.filters["home"] = tilde_path
 """The page templates; they ship with the package. `home` writes a session's directory with
-its user's home as `~` (`calu.homes.short_path`); the full path goes into the `title`."""
+its user's home as `~` (`calu.homes.tilde_path`); the full path goes into the `title`."""
 
 BIDI_NAMES = {
     "\u061c": "ALM",

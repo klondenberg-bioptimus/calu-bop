@@ -61,7 +61,7 @@ def _below(directory: str, home: str) -> str | None:
     return None
 
 
-def short_path(directory: str, user: str = "", hostname: str | None = None) -> str:
+def tilde_path(directory: str, user: str = "", hostname: str | None = None) -> str:
     """Write a session's directory with its user's home as `~`, another user's as `~name`.
 
     Args:
@@ -75,7 +75,7 @@ def short_path(directory: str, user: str = "", hostname: str | None = None) -> s
         unchanged.
 
     Example:
-        short_path("/home/dev/work", "dev", "box") is "~/work".
+        tilde_path("/home/dev/work", "dev", "box") is "~/work".
     """
     own = home_of(user, hostname)
     if own is not None:

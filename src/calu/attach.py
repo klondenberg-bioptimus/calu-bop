@@ -70,7 +70,7 @@ from anyio.abc import TaskGroup
 from calu.checkouts import checkout_name
 from calu.controls import visible
 from calu.herd import age_text
-from calu.homes import short_path
+from calu.homes import tilde_path
 from calu.protocol.client import (
     ProtocolClient,
     RelayTarget,
@@ -255,7 +255,7 @@ def running_lines(
     for entry, state in zip(sessions, states, strict=True):
         mark = "*" if entry["calu_session_id"] == current else " "
         name = f'"{visible(str(entry["name"]))}"  ' if entry.get("name") else ""
-        place = short_path(str(entry.get("directory") or ""), relay.os_user, relay.hostname or None)
+        place = tilde_path(str(entry.get("directory") or ""), relay.os_user, relay.hostname or None)
         lines.append(f"{mark} {entry['calu_session_id']}  {state:<{width}}  {name}{place}")
     return lines
 
