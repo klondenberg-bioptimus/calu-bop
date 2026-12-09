@@ -17,7 +17,14 @@ from pydantic_ai.settings import ModelSettings
 
 from calu import logfile
 from calu.checkers import Checker
-from calu.models import MISTRAL_EU_BASE_URL, OUTPUT_RETRIES, resolve_model, run_bounded
+from calu.models import (
+    BEDROCK_EU_REGION,
+    MISTRAL_EU_BASE_URL,
+    OUTPUT_RETRIES,
+    bedrock_profile,
+    resolve_model,
+    run_bounded,
+)
 
 
 def test_mistral_uses_the_eu_endpoint_by_default(monkeypatch: pytest.MonkeyPatch):
@@ -43,6 +50,21 @@ def test_bedrock_claude_runs_without_thinking(monkeypatch: pytest.MonkeyPatch, n
     model = resolve_model(f"bedrock:{name}")
     assert isinstance(model, BedrockConverseModel)
     assert model.settings is not None and model.settings.get("thinking") is False
+
+
+def test_a_bare_bedrock_claude_id_goes_through_its_eu_profile(monkeypatch: pytest.MonkeyPatch):
+    """Bedrock refuses "anthropic.claude-haiku-5-5" on demand; calu calls the EU profile, from
+    an EU region when the environment names none. Profiles and ARNs stay as given."""
+    monkeypatch.delenv("AWS_REGION", raising=False)
+    monkeypatch.delenv("AWS_DEFAULT_REGION", raising=False)
+    model = resolve_model("bedrock:anthropic.claude-haiku-5-5")
+    assert isinstance(model, BedrockConverseModel)
+    assert model.model_name == "eu.anthropic.claude-haiku-5-5"
+    assert model._provider.client.meta.region_name == BEDROCK_EU_REGION  # type: ignore[union-attr]
+    for kept in ("us.anthropic.claude-haiku-5-5", "global.anthropic.claude-haiku-5-5"):
+        assert bedrock_profile(kept) == kept
+    arn = "arn:aws:bedrock:eu-north-1:123456789012:inference-profile/x"
+    assert bedrock_profile(arn) == arn
 
 
 @pytest.mark.parametrize(

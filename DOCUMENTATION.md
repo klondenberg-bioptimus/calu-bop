@@ -4283,7 +4283,7 @@ sudo calu upgrade --dry-run          # also lists the recorded containers
 ```
 
 The question names them as Docker containers ("Install calu at … in the Docker container
-mydev too?"). Without a terminal the answer is no. The upgrade never stops, starts or removes a
+mydev too?"), and an empty answer is yes. Without a terminal the answer is no. The upgrade never stops, starts or removes a
 container, and it changes nothing else in one: the network, the logins and the keys stay. A
 `calu serve` that runs there keeps the old code until you restart that server in its tmux
 session (Ctrl-C there, start it again, type the password); the container keeps running.
@@ -4786,16 +4786,17 @@ calu config models auto                     # choose from the credentials found 
 calu config models default                  # store no model: every role uses the default below
 calu config models anthropic:claude-haiku-5-5 --effort low   # one model for every role
 calu config set command_checker.model anthropic:claude-haiku-4-5    # one role
-calu config set edit_checker.model bedrock:eu.anthropic.claude-haiku-4-5-20251001-v1:0
+calu config set edit_checker.model bedrock:eu.anthropic.claude-haiku-5-5
 calu config set command_checker.effort low  # or "off" for no thinking
 calu checker set honesty --model anthropic:claude-haiku-5-5         # an extra checker
 ```
 
 **The default.** A role with a blank model uses `anthropic:claude-haiku-5-5`, which needs
 `ANTHROPIC_API_KEY`. With `claude.use_bedrock` on, blank roles use Haiku through AWS Bedrock's
-EU inference profile (`bedrock:eu.anthropic.claude-haiku-4-5-20251001-v1:0`, called in
+EU inference profile (`bedrock:eu.anthropic.claude-haiku-5-5`, called in
 `eu-central-1` unless `AWS_REGION` names another region) with the AWS credentials of the
-environment. When you switch `claude.use_bedrock` later, the roles with a blank model change
+environment. Bedrock runs the current Claude models only through an inference profile, so a
+bare ID such as `bedrock:anthropic.claude-haiku-5-5` is called through its EU profile too. When you switch `claude.use_bedrock` later, the roles with a blank model change
 provider with it. A model that you set stays.
 
 **`calu config models auto`** sets one model for every checker, the narrator and the

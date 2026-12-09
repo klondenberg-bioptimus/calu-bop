@@ -44,9 +44,10 @@ SETTINGS_KEY = "settings"
 ANTHROPIC_HAIKU = "anthropic:claude-haiku-5-5"
 """The model of every role whose model is left blank: the current Haiku on the Anthropic API."""
 
-BEDROCK_EU_HAIKU = "bedrock:eu.anthropic.claude-haiku-4-5-20251001-v1:0"
-"""The same default in Bedrock mode (`claude.use_bedrock`): Haiku through AWS Bedrock's EU
-inference profile, which keeps the requests in EU regions."""
+BEDROCK_EU_HAIKU = "bedrock:eu.anthropic.claude-haiku-5-5"
+"""The same default in Bedrock mode (`claude.use_bedrock`): the same Haiku 5.5 through AWS
+Bedrock's EU inference profile, which keeps the requests in EU regions. Bedrock does not run
+Haiku 5.5 on demand under its bare model ID, only through a profile."""
 
 
 ANTHROPIC_OPUS = "anthropic:claude-opus-5-5"

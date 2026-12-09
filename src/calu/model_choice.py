@@ -45,8 +45,9 @@ the development machine had expired when this was written."""
 ANTHROPIC_MODEL = "anthropic:claude-haiku-5-5"
 """The current Haiku on the Anthropic API."""
 
-BEDROCK_FALLBACK_PROFILE = "eu.anthropic.claude-haiku-4-5-20251001-v1:0"
-"""The EU Haiku profile used when the account may not list profiles (it was used before)."""
+BEDROCK_FALLBACK_PROFILE = "eu.anthropic.claude-haiku-5-5"
+"""The EU Haiku profile used when the account may not list profiles: Haiku 5.5, calu's
+Bedrock default (`calu.config.BEDROCK_EU_HAIKU`)."""
 
 EU_REGIONS = ("eu-central-1", "eu-west-1", "eu-west-3", "eu-north-1", "eu-south-1")
 """Source regions to list EU profiles from, the first one tried first."""
@@ -140,7 +141,7 @@ def bedrock_choice(
         f"bedrock:{BEDROCK_FALLBACK_PROFILE}",
         None,
         "AWS credentials that STS accepts; the account may not list inference profiles, so "
-        "the EU Haiku profile is the one calu has used before -- check it with `calu evals`",
+        "calu takes its default EU Haiku profile -- check it with `calu evals`",
     )
 
 

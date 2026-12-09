@@ -59,6 +59,7 @@ _BEDROCK_NOTE = (
     "Needs AWS credentials that may call Bedrock (the usual AWS environment variables, "
     "profile or instance role) and access to the model in the account's region."
 )
+_EU_NOTE = " Uses the EU inference profile, so requests stay in EU regions."
 
 PRESETS: tuple[Preset, ...] = (
     Preset(
@@ -86,24 +87,24 @@ PRESETS: tuple[Preset, ...] = (
     ),
     Preset(
         "bedrock-haiku",
-        "AWS Bedrock · Claude Haiku 5.5",
+        "AWS Bedrock · Claude Haiku 5.5 (EU profile)",
         "AWS Bedrock",
-        "bedrock:anthropic.claude-haiku-5-5",
-        _BEDROCK_NOTE,
+        BEDROCK_EU_HAIKU,
+        _BEDROCK_NOTE + _EU_NOTE,
     ),
     Preset(
         "bedrock-sonnet",
-        "AWS Bedrock · Claude Sonnet 5.5",
+        "AWS Bedrock · Claude Sonnet 5.5 (EU profile)",
         "AWS Bedrock",
-        "bedrock:anthropic.claude-sonnet-5-5",
-        _BEDROCK_NOTE + " Slower and more expensive than Haiku.",
+        "bedrock:eu.anthropic.claude-sonnet-5-5",
+        _BEDROCK_NOTE + _EU_NOTE + " Slower and more expensive than Haiku.",
     ),
     Preset(
         "bedrock-eu-haiku",
         "AWS Bedrock · Claude Haiku 4.5 (EU profile)",
         "AWS Bedrock",
-        BEDROCK_EU_HAIKU,
-        _BEDROCK_NOTE + " Uses the EU inference profile, so requests stay in EU regions.",
+        "bedrock:eu.anthropic.claude-haiku-4-5-20251001-v1:0",
+        _BEDROCK_NOTE + _EU_NOTE + " The Haiku before 5.5.",
     ),
     Preset(
         "fireworks-nemotron",

@@ -2952,8 +2952,9 @@ def _upgrade_containers(
     Reads the file registry (`calu.container_registry`) and asks Docker about each recorded
     container (`containers.survey`). Gone or replaced ones are forgotten; stopped ones are
     named and kept; nothing here stops, starts or removes a container. The running ones
-    with another calu are offered in one question, which calls them Docker containers
-    (`--containers` answers yes, `--no-containers` no; without a terminal the answer is no).
+    with another calu are offered in one question, which calls them Docker containers; an
+    empty answer is yes (`--containers` answers yes, `--no-containers` no; without a
+    terminal the answer is no).
     On yes each gets step 3 of the join: `install.sh` of the new commit, run as root in the
     container. A `calu serve` that runs there keeps the old code until the person restarts
     that server in its tmux session, which the output says; the container keeps running.
@@ -3012,8 +3013,10 @@ def _upgrade_containers(
     listed = ", ".join(result.entry.name for result in outdated)
     names = f"the Docker container{'s' if len(outdated) > 1 else ''} {listed}"
     agreed = bool(args.containers)
-    if not agreed:
-        answer = ask(f"Install calu at {commit[:12]} in {names} too? yes/no", "no", "--containers")
+    # On a terminal an empty answer is yes; without one nothing is installed in a container
+    # unless `--containers` asked for it.
+    if not agreed and sys.stdin.isatty():
+        answer = ask(f"Install calu at {commit[:12]} in {names} too? yes/no", "yes", "--containers")
         agreed = answer.lower() in ("yes", "y")
     if not agreed:
         print(

@@ -497,14 +497,33 @@ def cache_settings(model: str | Model, key: str) -> ModelSettings:
     return ModelSettings()
 
 
+def bedrock_profile(name: str) -> str:
+    """Return the Bedrock ID calu calls for a Claude model: its EU inference profile.
+
+    Bedrock runs the current Claude models only through an inference profile; a bare model ID
+    ("anthropic.claude-haiku-5-5") is refused with "on-demand throughput isn't supported".
+    calu then takes the EU profile, as for its own defaults. An ID with a profile prefix
+    ("eu.", "us.", "global.", ...) or an ARN stays as it is.
+
+    Args:
+        name: The model name after "bedrock:".
+
+    Returns:
+        "eu." + `name` for a bare "anthropic." ID, else `name`.
+    """
+    return f"eu.{name}" if name.startswith("anthropic.") else name
+
+
 def resolve_model(model: str | Model) -> str | Model:
     """Return the model to pass to Pydantic AI for a configured model.
 
     Reads `MISTRAL_BASE_URL` from the environment for "mistral:" models, and `AWS_REGION` and
     `AWS_DEFAULT_REGION` for an EU Bedrock inference profile ("bedrock:eu.anthropic.claude..."),
-    which it calls from an EU region when neither is set. For Claude on Bedrock it turns thinking
-    off. After `calu.asuser.enter` the Bedrock client reads root's AWS config and credentials
-    with root's file access (`calu.aws_root.client_as_root`); creating it reads the config.
+    which it calls from an EU region when neither is set. A bare Bedrock Claude ID
+    ("bedrock:anthropic.claude...") is called through its EU profile (`bedrock_profile`).
+    For Claude on Bedrock it turns thinking off. After `calu.asuser.enter` the Bedrock client
+    reads root's AWS config and credentials with root's file access
+    (`calu.aws_root.client_as_root`); creating it reads the config.
 
     Args:
         model: A Pydantic AI model string (e.g. "mistral:mistral-small-2603") or a `Model`.
@@ -541,6 +560,7 @@ def resolve_model(model: str | Model) -> str | Model:
             from calu import asuser, aws_root
 
             settings = ModelSettings(thinking=False)
+            name = bedrock_profile(name)
             regional = os.environ.get("AWS_REGION") or os.environ.get("AWS_DEFAULT_REGION")
             # An EU inference profile is called from an EU region; without one in the
             # environment the call would go to the SDK's default region and fail there.

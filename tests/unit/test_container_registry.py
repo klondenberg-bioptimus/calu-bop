@@ -185,7 +185,11 @@ def test_upgrade_without_a_terminal_or_with_no_containers_installs_nothing(
 def test_the_question_names_a_docker_container(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A container's name alone could be anything; the question says it is a Docker container."""
+    """A container's name alone could be anything; the question says it is a Docker container.
+
+    Standard input claims to be a terminal, so the question is asked; `ask` is a fake that
+    records it and answers no.
+    """
     registry_of_four()
     asked: list[str] = []
 
@@ -195,5 +199,29 @@ def test_the_question_names_a_docker_container(
         return "no"
 
     monkeypatch.setattr(cli, "ask", answer)
+    monkeypatch.setattr("sys.stdin", Terminal(""))
     upgrade_with([], tmp_path, monkeypatch)
     assert asked == [f"Install calu at {NEW_COMMIT[:12]} in the Docker container up too? yes/no"]
+
+
+class Terminal(io.StringIO):
+    """Standard input that claims to be a terminal, holding the given text."""
+
+    def isatty(self) -> bool:
+        """Claim to be a terminal.
+
+        Returns:
+            True.
+        """
+        return True
+
+
+def test_an_empty_answer_on_a_terminal_installs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Enter alone at the question means yes: `up` gets the installer."""
+    registry_of_four()
+    monkeypatch.setattr("sys.stdin", Terminal("\n"))
+    monkeypatch.setattr("builtins.input", lambda shown: "")
+    docker, _ = upgrade_with([], tmp_path, monkeypatch)
+    assert [args[5] for args, _ in docker.seen if "--source" in args] == ["up"]

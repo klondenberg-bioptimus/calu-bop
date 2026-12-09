@@ -85,9 +85,9 @@ MODEL_OPTIONS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
     (
         "AWS Bedrock",
         (
-            ("bedrock:anthropic.claude-haiku-5-5", "Claude Haiku 5.5"),
-            ("bedrock:anthropic.claude-sonnet-5-5", "Claude Sonnet 5.5"),
-            ("bedrock:anthropic.claude-opus-5-5", "Claude Opus 5.5"),
+            ("bedrock:eu.anthropic.claude-haiku-5-5", "Claude Haiku 5.5 (EU profile)"),
+            ("bedrock:eu.anthropic.claude-sonnet-5-5", "Claude Sonnet 5.5 (EU profile)"),
+            ("bedrock:eu.anthropic.claude-opus-5-5", "Claude Opus 5.5 (EU profile)"),
             (
                 "bedrock:eu.anthropic.claude-haiku-4-5-20251001-v1:0",
                 "Claude Haiku 4.5 (EU profile)",

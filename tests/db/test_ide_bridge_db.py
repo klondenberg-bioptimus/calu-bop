@@ -178,7 +178,7 @@ async def test_one_model_for_every_role_and_the_default(
 
         # A preset id stands for its model; the effort goes to the checkers.
         changed = await editor.request(
-            "ide.models.set_all", {"model": "bedrock-eu-haiku", "effort": "low"}
+            "ide.models.set_all", {"model": "bedrock-haiku", "effort": "low"}
         )
         assert "command_checker.model" in changed["changed"]
         assert "honesty.reviewer_model" in changed["changed"]
