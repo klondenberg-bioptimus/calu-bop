@@ -1,6 +1,6 @@
 /**
- * The five cards on top of the settings dialog: Setup, Models, Checkers, Honesty and
- * Temporary rules. Each
+ * The six cards on top of the settings dialog: Setup, Models, Checkers, Honesty, Temporary
+ * rules and Spectator mode. Each
  * `render…Card` function builds a fresh `<section class="card">` from the last `data` message;
  * the dialog replaces the old card with it (and gives the focus back by `data-testid`).
  * Runs in the webview. The cards never keep data of their own: what must survive a rebuild
@@ -12,10 +12,12 @@
  *     Checkers  one row per checker ─► editChecker {name}
  *     Honesty   off / track / enforce-commit / enforce ─► host.commit("honesty.mode", …)
  *     Temporary rules  list ─► ruleRemove {id};  form ─► ruleAdd {text, duration, scope}
+ *     Spectator mode   one control per editor setting ─► editorSet {key, value} (VSCode's settings)
  */
 
 import type { CheckerRow, IdeModelsResult, IdeTemporaryRule, ModelPreset } from '../src/bridgeProtocol';
 import type { SettingsData, SettingsWebviewMessage } from '../src/shared/settingsMessages';
+import { EDITOR_SETTINGS, editorValue } from '../src/shared/editorSettings';
 import type { SettingsRowView } from '../src/shared/settingsModel';
 import {
   groupPresets,
@@ -34,7 +36,7 @@ import { add, button, el, icon, modelPicker, rich, wireRadios, type IconName } f
 import { presetChoices } from './settingsRows';
 
 /** Ids of the cards (also their navigation ids: the section element has the id `sec-<id>`). */
-export const CARD_IDS = ['setup', 'models', 'checkers', 'honesty', 'rules'] as const;
+export const CARD_IDS = ['setup', 'models', 'checkers', 'honesty', 'rules', 'spectator'] as const;
 /** Id of a card. */
 export type CardId = (typeof CARD_IDS)[number];
 
@@ -739,6 +741,64 @@ export function renderRulesCard(data: SettingsData, state: CardState, host: Card
     add(el('div', 'card-actions'), el('span', 'muted', 'For'), duration, el('span', 'muted', 'applies to'), scope, addButton),
     cardError('rules', state),
   );
+  return section;
+}
+
+// ------------------------------------------------------------------ Spectator mode
+
+/**
+ * Build the card of the spectator mode's settings. They belong to this editor (VSCode's user
+ * settings), not to calu: a change goes to the host as `editorSet` and holds for every project
+ * opened in this editor.
+ *
+ * @param data The last `data` message (`editor`).
+ * @param state The card state (`errors.spectator`).
+ * @param host The dialog.
+ * @returns The card, or `null` when the host sent no editor settings.
+ */
+export function renderSpectatorCard(data: SettingsData, state: CardState, host: CardHost): HTMLElement | null {
+  if (!data.editor) return null;
+  const section = card(
+    'spectator',
+    'Spectator mode (this editor)',
+    "The eye button in the chat view's title bar follows the agents' edits. These settings belong to this VSCode, not to calu, and hold for every project.",
+  );
+  const list = el('ul', 'checkers', '', { testid: 'spectator-list' });
+  for (const spec of EDITOR_SETTINGS) {
+    const current = data.editor.find((value) => value.key === spec.key)?.value ?? spec.fallback;
+    const name = spec.key.slice('calu.'.length);
+    const control = el('input', spec.kind === 'toggle' ? '' : 'input rule-duration', '', {
+      type: spec.kind === 'toggle' ? 'checkbox' : 'number',
+      'aria-label': spec.label,
+      testid: `editor-${name}`,
+      ...(spec.kind === 'number' ? { value: String(current), min: String(spec.min ?? 0), step: spec.integer ? '1' : 'any' } : {}),
+    }) as HTMLInputElement;
+    if (spec.kind === 'toggle') control.checked = current === true;
+    control.addEventListener('change', () => {
+      const value = spec.kind === 'toggle' ? control.checked : Number(control.value);
+      const checked = editorValue(spec.key, value);
+      if (checked === undefined) {
+        state.errors.spectator = `${spec.label}: a ${spec.integer ? 'whole ' : ''}number of at least ${spec.min ?? 0}.`;
+        host.changed();
+        return;
+      }
+      state.errors.spectator = '';
+      host.post({ type: 'editorSet', key: spec.key, value: checked });
+    });
+    add(
+      list,
+      add(
+        el('li', 'checker', '', { testid: `editor-row-${name}` }),
+        add(
+          el('div', 'checker-text'),
+          add(el('div', 'checker-line'), el('strong', 'checker-name', spec.label), el('span', 'muted', spec.key)),
+          el('div', 'checker-meta', spec.description),
+        ),
+        control,
+      ),
+    );
+  }
+  add(section, list, cardError('spectator', state));
   return section;
 }
 

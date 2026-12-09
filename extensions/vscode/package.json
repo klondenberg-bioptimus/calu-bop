@@ -499,13 +499,24 @@
           "type": "number",
           "default": 6,
           "minimum": 1,
-          "markdownDescription": "Spectator mode: how many seconds each diff is shown at least before the next one opens. The last diff stays open until another one comes."
+          "markdownDescription": "Spectator mode: how many seconds each diff (a write) is shown at least before the next one opens. The last one stays open until another one comes."
+        },
+        "calu.spectator.showReads": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Spectator mode: also show the files the agents read, with the lines they read selected in the middle of the editor. Calu finds them in the `Read` tool's calls and in shell commands that print lines of a file (`sed -n`, `head`, `tail`, `awk 'NR…'`, `cat`, `nl`, also after `cd`). A read never holds the agents."
+        },
+        "calu.spectator.readMinSeconds": {
+          "type": "number",
+          "default": 3,
+          "minimum": 1,
+          "markdownDescription": "Spectator mode: how many seconds each read is shown at least before the next diff or read opens (with `#calu.spectator.showReads#` on)."
         },
         "calu.spectator.maxQueue": {
           "type": "integer",
           "default": 20,
           "minimum": 0,
-          "markdownDescription": "Spectator mode: when this many diffs wait to be shown, the agents' next approved edits and commands wait until all of them were shown (`spectator.hold`). `0` never holds the agents."
+          "markdownDescription": "Spectator mode: when this many diffs wait to be shown, the agents' next approved edits and commands wait until all of them were shown (`spectator.hold`). Reads do not count. `0` never holds the agents."
         }
       }
     }

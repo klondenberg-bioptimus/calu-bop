@@ -221,6 +221,16 @@ When `calu.spectator.maxQueue` (20) diffs wait, the agents' next approved edits,
 subagent starts wait until every waiting diff was shown; the chat shows them as held. `0`
 never holds. Switching to Off, closing the window or losing the connection ends the hold.
 
+With `calu.spectator.showReads` on (off by default), the spectator also shows the files the
+agents read. They are not shown as diffs: the file opens with the lines that were read
+selected, in the middle of the editor. calu finds the reads in the `Read` tool's calls and in
+shell commands that print lines of a file: `sed -n '10,20p' F`, `head`, `tail`,
+`awk 'NR>=3 && NR<=9' F`, `cat`, `nl`, also after `cd` and through a pipe such as
+`cat -n F | sed -n 5,9p`. The lines are worked out from the command, so they are a good
+guess, not a measurement. Each read is shown at least `calu.spectator.readMinSeconds` (3).
+Reads wait in the same queue as the diffs but never hold the agents. When more than 20 reads
+wait, the oldest waiting read is dropped.
+
 ## Install
 
 1. Install the extension (`calu.vsix`, built with `npm run package`).
@@ -237,8 +247,11 @@ never holds. Switching to Off, closing the window or losing the connection ends 
 
 `calu.command`, `calu.install.source`, `calu.server.sudo`, `calu.server.insecure`,
 `calu.server.extraArgs`, `calu.chat.showThinking`, `calu.chat.escalationSound`,
-`calu.spectator.minSeconds`, `calu.spectator.maxQueue`. Everything about
-calu itself is stored in calu's database and edited in **calu: Open Settings**.
+`calu.spectator.minSeconds`, `calu.spectator.maxQueue`, `calu.spectator.showReads`,
+`calu.spectator.readMinSeconds`. Everything about
+calu itself is stored in calu's database and edited in **calu: Open Settings**. That dialog
+also shows the four `calu.spectator.*` settings, in the card "Spectator mode (this editor)".
+A change there is stored in VSCode's user settings, not in calu's database.
 
 ## Development
 

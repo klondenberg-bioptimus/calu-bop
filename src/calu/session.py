@@ -270,6 +270,7 @@ from calu.escalations import STORE_DECISION_TIMEOUT_S as STORE_DECISION_TIMEOUT_
 from calu.escalations import Asked, EscalationDesk, EscalationError
 from calu.escalations import Escalation as Escalation
 from calu.escalations import Outcome as Outcome
+from calu.file_reads import ReadRange, reads_of
 from calu.files import command_files
 from calu.gate import CHANGESET_NOTE as CHANGESET_NOTE
 from calu.gate import CHANGESET_STAGE_FIRST as CHANGESET_STAGE_FIRST
@@ -334,6 +335,7 @@ from calu.protocol.messages import (
     EscalationContextResult,
     EscalationResolved,
     Event,
+    FileRead,
     FilesUserEditResult,
     HistoryText,
     HonestyFileStatus,
@@ -1525,6 +1527,10 @@ class Session:
         their last commit when its check began, and those checkouts. Filled instead of
         `_contents_before` while `honesty.mode` is "off" (`_note_dirty_before`). At most
         `COMMAND_EDIT_CALLS` entries are kept; the oldest goes first."""
+        self._reads: dict[str, tuple[str | None, list[ReadRange]]] = {}
+        """Tool call id of a `Read` or `Bash` call -> its agent and the files and lines it
+        reads (`_note_reads`), until its result sends them as `file.read` (`_emit_reads`).
+        At most `COMMAND_EDIT_CALLS` entries are kept; the oldest goes first."""
         self._dirty_texts = dirty_files.Texts()
         """The texts of the files in `_dirty_before`, by content hash."""
         self._dirty_too_many_told = False
@@ -10667,6 +10673,10 @@ class Session:
             await self._hint_on_login_error(event.result)
         if isinstance(event, ToolUse) and event.name == "Bash":
             await self._emit_command_files(event)
+        if isinstance(event, ToolUse) and event.name in ("Bash", "Read"):
+            await self._note_reads(event)
+        if isinstance(event, ToolResult):
+            await self._emit_reads(event)
 
     async def _on_turn_result(self, event: TurnResult) -> None:
         """Record Claude's session id, send the honesty state if it changed, close the turn.
@@ -10743,6 +10753,56 @@ class Session:
         if files:
             await self.emit(
                 ToolFiles(agent_id=event.agent_id, tool_use_id=event.tool_use_id, files=files)
+            )
+
+    async def _note_reads(self, event: ToolUse) -> None:
+        """Keep the files and lines a `Read` or `Bash` call reads until its result arrives.
+
+        Side effects: looks at the file system in a worker thread (`calu.file_reads`). Keeps
+        at most `COMMAND_EDIT_CALLS` calls; the oldest goes first. Never raises.
+
+        Args:
+            event: The call's `tool.use` event.
+        """
+        try:
+            reads = await anyio.to_thread.run_sync(
+                reads_of, event.name, dict(event.input), self.workspace
+            )
+        except Exception:
+            log.exception("finding the reads of a tool call failed")
+            return
+        if not reads:
+            return
+        self._reads[event.tool_use_id] = (event.agent_id, reads)
+        while len(self._reads) > COMMAND_EDIT_CALLS:
+            self._reads.pop(next(iter(self._reads)))
+
+    async def _emit_reads(self, event: ToolResult) -> None:
+        """Send `file.read` for each file the call read, if it did not fail.
+
+        The path is relative to the workspace when the file lies in it. Never raises.
+
+        Args:
+            event: The call's `tool.result` event.
+        """
+        kept = self._reads.pop(event.tool_use_id, None)
+        if kept is None or event.is_error:
+            return
+        agent_id, reads = kept
+        for read in reads:
+            try:
+                path = str(read.path.relative_to(self.workspace.resolve()))
+            except ValueError:
+                path = str(read.path)
+            await self._emit_safely(
+                FileRead(
+                    tool_use_id=event.tool_use_id,
+                    agent_id=agent_id,
+                    path=path,
+                    start_line=read.start_line,
+                    end_line=read.end_line,
+                    checkout=await self._checkout_name(path),
+                )
             )
 
     # ------------------------------------------------------------------ narration and turns

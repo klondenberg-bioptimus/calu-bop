@@ -68,6 +68,7 @@ HANDLED: frozenset[str] = frozenset(
         "escalation.resolved",
         "step.held",
         "edit.diff",
+        "file.read",
         "auto_escalate.changed",
         "pause.changed",
         "statusbar.update",
@@ -1596,6 +1597,9 @@ class SessionModel:
                     )
                 if event.client is not None:
                     self.own_mode_change = False
+            case m.FileRead():
+                # For the editor's spectator mode; the step's own line shows the read.
+                pass
             case m.ConversationSettingsChanged():
                 # The `log` line that follows says what changed; the status shows the mode.
                 self.honesty_mode = event.settings.honesty_mode

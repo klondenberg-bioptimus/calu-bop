@@ -623,6 +623,24 @@ export interface FileLink {
   raw: string;
 }
 /**
+ * A file a tool call read, and which of its lines (requirement 110, spectator mode).
+ *
+ * Sent after the call's result, when it did not fail: for the `Read` tool, and for a shell
+ * command that prints a file or a part of it (`calu.file_reads`: `sed -n`, `head`, `tail`,
+ * `awk 'NR...'`, `cat`, `nl` and the like, also after `cd`). The lines come from the
+ * call's arguments, so they are a good guess, not a measurement. One call may send one
+ * event per file.
+ */
+export interface FileRead {
+  agent_id?: string | null;
+  checkout?: string | null;
+  end_line?: number | null;
+  path: string;
+  seq?: number;
+  start_line?: number;
+  tool_use_id: string;
+}
+/**
  * `files.user_edit`: the user is about to write these files through an editor.
  *
  * `calu ide` sends it immediately before it replaces, deletes or renames a file for the
@@ -1723,6 +1741,7 @@ export interface EventParams {
   'edit.diff': EditDiff;
   'escalation.request': EscalationRequest;
   'escalation.resolved': EscalationResolved;
+  'file.read': FileRead;
   'honesty.update': HonestyUpdate;
   'log': Log;
   'pause.changed': PauseChanged;

@@ -37,7 +37,7 @@ import type { Sessions } from './host/sessions';
 import { watchSaves } from './humanDiffs';
 import { runItemAction } from './itemActions';
 import { PaneGroup, type Pane } from './paneGroup';
-import type { EditDiff } from './protocol.generated';
+import type { EditDiff, FileRead } from './protocol.generated';
 import { QuestionThreads, readQuestionSettings } from './question';
 import { vscodeInput } from './sessions';
 import { SettingsPanel } from './settingsPanel';
@@ -524,6 +524,7 @@ export function activate(context: vscode.ExtensionContext): CaluApi {
           const diff = params as unknown as EditDiff;
           if (diffs.record(diff) !== undefined) spectator.onEditDiff(pane.key, diff);
         }
+        if (method === 'file.read') spectator.onFileRead(pane.key, params as unknown as FileRead);
         if (group?.front === pane) contextDocs.onEvent(method);
       },
       attached: (result) => {

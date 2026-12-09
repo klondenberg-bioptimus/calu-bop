@@ -30,6 +30,7 @@ import {
   renderModelsCard,
   renderRulesCard,
   renderSetupCard,
+  renderSpectatorCard,
   type CardHost,
   type CardId,
   type CardState,
@@ -440,6 +441,11 @@ function receive(message: SettingsHostMessage): void {
       busyText = message.busy ? message.what : '';
       renderStatus();
       return;
+    case 'editor':
+      if (data) data.editor = message.editor;
+      ui.cards.errors.spectator = '';
+      renderCards();
+      return;
   }
 }
 
@@ -459,7 +465,7 @@ function isModelKey(key: string): boolean {
  * (see `failRow`).
  *
  * @param key A setting's key (roll the row back and show the message there), or "models",
- *   "rules", "status", "fix" or "load" (show it at the card or on top).
+ *   "rules", "editor", "status", "fix" or "load" (show it at the card or on top).
  * @param message The message, shown verbatim.
  * @returns Nothing.
  */
@@ -479,6 +485,9 @@ function receiveError(key: string, message: string): void {
     renderCards();
   } else if (key === 'models' || key === 'rules') {
     ui.cards.errors[key] = message;
+    renderCards();
+  } else if (key === 'editor') {
+    ui.cards.errors.spectator = message;
     renderCards();
   } else if (key === 'status' || key === 'fix') {
     ui.cards.errors.setup = message;
@@ -566,6 +575,12 @@ function cardSpecs(shown: SettingsData): CardSpec[] {
       label: 'Temporary rules',
       keywords: 'temporary rules rule checkers allow session project expire',
       render: () => renderRulesCard(shown, ui.cards, cardHost),
+    },
+    {
+      id: 'spectator',
+      label: 'Spectator mode',
+      keywords: 'spectator mode diffs reads read seconds queue hold editor vscode',
+      render: () => renderSpectatorCard(shown, ui.cards, cardHost),
     },
   ];
 }

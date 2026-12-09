@@ -1680,6 +1680,29 @@ class EditDiff(Event):
     The spectator mode watches one checkout by it (requirement 110)."""
 
 
+class FileRead(Event):
+    """A file a tool call read, and which of its lines (requirement 110, spectator mode).
+
+    Sent after the call's result, when it did not fail: for the `Read` tool, and for a shell
+    command that prints a file or a part of it (`calu.file_reads`: `sed -n`, `head`, `tail`,
+    `awk 'NR...'`, `cat`, `nl` and the like, also after `cd`). The lines come from the
+    call's arguments, so they are a good guess, not a measurement. One call may send one
+    event per file.
+    """
+
+    method: ClassVar[str] = "file.read"
+    tool_use_id: str
+    agent_id: str | None = None
+    path: str
+    """The file: relative to the workspace, absolute outside it."""
+    start_line: int = 1
+    """First line read, 1-based."""
+    end_line: int | None = None
+    """Last line read, inclusive; None for "to the end of the file"."""
+    checkout: str | None = None
+    """The checkout of the file, as in `EditDiff.checkout`."""
+
+
 class Log(Event):
     """A diagnostic message for the front end's log (not for the chat)."""
 
@@ -1824,6 +1847,7 @@ EVENTS: list[type[Event]] = [
     EscalationResolved,
     StepHeld,
     EditDiff,
+    FileRead,
     AutoEscalateChanged,
     PauseChanged,
     StatusbarUpdate,

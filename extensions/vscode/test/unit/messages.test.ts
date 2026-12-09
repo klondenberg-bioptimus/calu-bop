@@ -85,6 +85,8 @@ describe('package.json', () => {
       'calu.server.sudo',
       'calu.spectator.maxQueue',
       'calu.spectator.minSeconds',
+      'calu.spectator.readMinSeconds',
+      'calu.spectator.showReads',
     ]);
   });
 

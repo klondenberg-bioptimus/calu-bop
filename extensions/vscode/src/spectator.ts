@@ -1,30 +1,34 @@
 /**
  * The spectator mode in VSCode (requirement 110, agent/records/notes/spectator-mode-design.md).
  *
- *     edit.diff of a pane's session (live, not replayed)
+ *     edit.diff, file.read of a pane's session (live, not replayed)
  *         └─► SpectatorQueue (shared/spectator.ts) ─► open / close / hold
  *                                                      │      │       └─ spectator.hold to every
  *                                                      │      │          pane's session
  *                                                      │      └─ only the tab it opened, while it
  *                                                      │         is still a preview tab
- *                                                      └─ Edits: the DiffStore diff; Git diffs:
- *                                                         HEAD against the file (git extension)
+ *                                                      ├─ Edits: the DiffStore diff; Git diffs:
+ *                                                      │  HEAD against the file (git extension)
+ *                                                      └─ a read: the file, its lines selected
+ *                                                         in the middle (`calu.spectator.showReads`)
  *
  * The mode lives in this object only: Off at every start, never stored. The context key
  * `calu.spectatorMode` ("off", "edits", "git") picks the title-bar button's icon.
  *
  * When the mode leaves Off and the attached sessions know more than one checkout (the main
  * one and their worktrees), a QuickPick asks which one to watch, or all of them; with one
- * checkout nothing is asked. Diffs of other checkouts are then not shown.
+ * checkout nothing is asked. Diffs and reads of other checkouts are then not shown.
  */
 
 import * as vscode from 'vscode';
 import { diffKey, type DiffStore } from './diffView';
 import { gitApi } from './itemActions';
-import type { EditDiff } from './protocol.generated';
+import type { EditDiff, FileRead } from './protocol.generated';
 import {
   SpectatorQueue,
   inSpectatorScope,
+  isRead,
+  readKey,
   nextSpectatorMode,
   spectatorScopes,
   spectatorModeLabel,
@@ -71,10 +75,10 @@ export interface SpectatorDeps {
   log(line: string): void;
 }
 
-/** One opened diff: the two documents of its tab. */
+/** One opened entry: the two documents of a diff's tab, or the one document of a read's. */
 interface Shown {
-  readonly diffKey: string;
-  readonly left: vscode.Uri;
+  readonly key: string;
+  readonly left?: vscode.Uri;
   readonly right: vscode.Uri;
 }
 
@@ -82,7 +86,7 @@ interface Shown {
 export class Spectator implements vscode.Disposable {
   private readonly queue = new SpectatorQueue(() => {
     const config = vscode.workspace.getConfiguration('calu.spectator');
-    return spectatorSettings(config.get('minSeconds'), config.get('maxQueue'));
+    return spectatorSettings(config.get('minSeconds'), config.get('maxQueue'), config.get('showReads'), config.get('readMinSeconds'));
   });
   private shown: Shown | undefined;
   private timer: ReturnType<typeof setTimeout> | undefined;
@@ -106,7 +110,7 @@ export class Spectator implements vscode.Disposable {
         const shown = this.shown;
         if (!shown || !change.closed.some((tab) => this.isShown(tab, shown))) return;
         this.shown = undefined;
-        this.apply(this.queue.closedByUser(shown.diffKey, Date.now()));
+        this.apply(this.queue.closedByUser(shown.key, Date.now()));
       }),
     );
   }
@@ -124,7 +128,7 @@ export class Spectator implements vscode.Disposable {
   /**
    * Set the mode. Leaving Off asks which checkout to watch when there are several
    * (`chooseScope`); a cancelled choice leaves the mode Off. Between Edits and Git diffs the
-   * checkout stays. Off closes the diff it shows, forgets the waiting ones and releases the
+   * checkout stays. Off closes the entry it shows, forgets the waiting ones and releases the
    * sessions.
    *
    * Side effects: sets the context key and flashes the mode and the checkout in the status
@@ -205,7 +209,24 @@ export class Spectator implements vscode.Disposable {
     if (this.mode === 'off' || !diff.tool_use_id) return;
     if (!inSpectatorScope(this.scope, pane, diff.checkout)) return;
     const line = typeof diff.start_line === 'number' && diff.start_line >= 1 ? diff.start_line : 1;
-    this.apply(this.queue.add({ diffKey: diffKey(diff), path: diff.path, line, pane }, Date.now()));
+    this.apply(this.queue.add({ key: diffKey(diff), path: diff.path, line, pane }, Date.now()));
+  }
+
+  /**
+   * Take a live `file.read` event of a pane's session. It is queued only with
+   * `calu.spectator.showReads` on (`SpectatorQueue.add`); a read of a checkout that is not
+   * watched is dropped.
+   *
+   * @param pane The pane's key.
+   * @param read The event's params.
+   * @returns Nothing.
+   */
+  onFileRead(pane: string, read: FileRead): void {
+    if (this.mode === 'off' || !inSpectatorScope(this.scope, pane, read.checkout)) return;
+    const line = typeof read.start_line === 'number' && read.start_line >= 1 ? read.start_line : 1;
+    const end = typeof read.end_line === 'number' ? Math.max(read.end_line, line) : undefined;
+    const key = readKey(read.tool_use_id, read.path, line, end);
+    this.apply(this.queue.add({ key, path: read.path, line, endLine: end, pane, kind: 'read' }, Date.now()));
   }
 
   /**
@@ -253,7 +274,7 @@ export class Spectator implements vscode.Disposable {
     if (action.kind === 'close') {
       const shown = this.shown;
       this.shown = undefined;
-      if (!shown || shown.diffKey !== action.entry.diffKey) return;
+      if (!shown || shown.key !== action.entry.key) return;
       for (const tab of vscode.window.tabGroups.all.flatMap((group) => group.tabs)) {
         // A tab the person kept (double click, an edit) or pinned stays open.
         if (this.isShown(tab, shown) && tab.isPreview && !tab.isPinned) await vscode.window.tabGroups.close(tab, true);
@@ -264,13 +285,27 @@ export class Spectator implements vscode.Disposable {
   }
 
   /**
-   * Open one diff the way the mode says. In mode Git diffs a file outside a git repository,
-   * or one HEAD does not have, shows its edit diff instead.
+   * Open one entry. A read opens its file as a preview tab with its lines selected and in the
+   * middle of the editor. A diff opens the way the mode says; in mode Git diffs a file outside
+   * a git repository, or one HEAD does not have, shows its edit diff instead.
    *
-   * @param entry The diff.
+   * @param entry The diff or read.
    * @returns The opened tab's documents.
    */
   private async open(entry: SpectatorEntry): Promise<Shown> {
+    if (isRead(entry)) {
+      const file = this.fileOf(entry);
+      if (!file) throw new Error(`no folder to open ${entry.path} in`);
+      const document = await vscode.workspace.openTextDocument(file);
+      const last = Math.min(entry.endLine ?? entry.line, document.lineCount) - 1;
+      const first = Math.min(entry.line - 1, last);
+      const range = new vscode.Range(first, 0, last, document.lineAt(Math.max(last, 0)).text.length);
+      const editor = await vscode.window.showTextDocument(document, { preview: true, preserveFocus: true, selection: range });
+      // The editor shows the whole read when it fits, otherwise its first line in the middle.
+      const fits = editor.visibleRanges.length > 0 && last - first < editor.visibleRanges[0].end.line - editor.visibleRanges[0].start.line;
+      editor.revealRange(fits ? range : new vscode.Range(first, 0, first, 0), vscode.TextEditorRevealType.InCenter);
+      return { key: entry.key, right: file };
+    }
     if (this.mode === 'git') {
       const file = this.fileOf(entry);
       const git = file && (await gitApi().catch(() => undefined));
@@ -285,12 +320,12 @@ export class Spectator implements vscode.Disposable {
           preserveFocus: true,
           selection: new vscode.Range(position, position),
         });
-        return { diffKey: entry.diffKey, left, right: file };
+        return { key: entry.key, left, right: file };
       }
       // Outside a git repository, or a file HEAD does not have: the edit diff instead.
     }
-    const opened = await this.deps.diffs.open(entry.diffKey, { preserveFocus: true });
-    return { diffKey: entry.diffKey, left: opened.before, right: opened.after };
+    const opened = await this.deps.diffs.open(entry.key, { preserveFocus: true });
+    return { key: entry.key, left: opened.before, right: opened.after };
   }
 
   /**
@@ -306,14 +341,16 @@ export class Spectator implements vscode.Disposable {
   }
 
   /**
-   * Tell whether a tab shows a diff the spectator opened.
+   * Tell whether a tab shows an entry the spectator opened.
    *
    * @param tab Any tab.
-   * @param shown The opened diff.
-   * @returns True for a diff tab with the same two documents.
+   * @param shown The opened entry.
+   * @returns True for a diff tab with the same two documents, or, for a read, a text tab
+   *   of its file.
    */
   private isShown(tab: vscode.Tab, shown: Shown): boolean {
     const input = tab.input;
+    if (!shown.left) return input instanceof vscode.TabInputText && input.uri.toString() === shown.right.toString();
     return (
       input instanceof vscode.TabInputTextDiff &&
       input.original.toString() === shown.left.toString() &&

@@ -80,7 +80,37 @@ toggle button in a suitable place."
    opened, and only while it is still a preview tab; a tab the user pinned or kept (double
    click, an edit) stays.
 
-### 3.3 Not done
+### 3.3 Reads (the owner, 2026-12-09)
+
+The owner asked that the spectator mode can also show the files the agents read, not as
+diffs, centred on the lines read: the `Read` tool and the commands that print lines of a file,
+`sed` above all, also after `cd` ("regex parsing and heuristics that cover most cases are
+fine"). Reads are off by default, and the minimum display times of reads and writes are set
+separately.
+
+```
+ calu session                                         VSCode extension
+ tool.use Read / Bash ─► calu.file_reads.reads_of ─┐
+ tool.result, not an error ─► file.read {path,      ├─► SpectatorQueue: kind "read"
+   start_line, end_line, checkout} per file  ───────┘     only with calu.spectator.showReads
+                                                          shown >= calu.spectator.readMinSeconds
+                                                          never counted for the hold
+                                                          > READS_KEPT waiting: oldest read dropped
+```
+
+- `calu.file_reads` reads the simple commands of `parse_command`, follows `cd`, and takes
+  `sed -n` with a line range, `head`, `tail` (the last N lines counted in the file), `awk`
+  with `NR` ranges, `bat -r`, and `cat`, `nl`, `less`, `more` for a whole file. A range
+  command without a file narrows the read before it (`cat -n F | sed -n 5,9p`). A path counts
+  only if it is an existing file; `sed -i` is a write. At most 8 reads per call.
+- The event is sent after the result, so a refused or failed read shows nothing.
+- The extension opens the file as a preview tab, selects the lines and puts them in the
+  middle of the editor (the first line, if they do not fit). It closes the tab as it closes
+  a diff: only while it is still a preview tab.
+- `calu.spectator.minSeconds` stays the time of a diff; `calu.spectator.readMinSeconds`
+  (default 3) is the time of a read.
+
+### 3.4 Not done
 
 - The web chat pane has no spectator mode; the requirement names the VSCode extension.
 - No count of the queue in the session's other clients: the hold shows there as `step.held`.

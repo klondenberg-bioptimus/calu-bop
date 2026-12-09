@@ -21,6 +21,7 @@ SILENT_IN_THE_TERMINAL = {
     "AssistantDelta",  # the token stream; the completed block follows
     "ToolFiles",  # the files a step touched, as links
     "EditDiff",  # the diff of an edit
+    "FileRead",  # the lines a tool call read, for the spectator mode; the step says it too
     "ChatQueue",  # the queue of waiting messages
     "AgentsUpdate",  # the subagent list
     "StepHeld",  # a held step; the `log` line before it says the same in words
@@ -31,6 +32,7 @@ SILENT_IN_THE_TERMINAL = {
 
 NOT_CARRIED_BY_ACP = {
     "tool.files",  # ACP carries a tool call's locations with the call itself
+    "file.read",  # the same: the locations of a tool call, for the spectator mode only
     "chat.queue",  # ACP has no shape for a queue of waiting messages
     # ACP has no subagents; the web interface shows them (agent/records/PLAN.md §6.1)
     "agents.update",

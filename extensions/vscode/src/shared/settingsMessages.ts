@@ -15,6 +15,8 @@
  *     fix {action}  --------------------->  install, update, terminal, clipboard, browser
  *     ruleAdd {text, duration, scope}  -->  ide.rules.add       -> data
  *     ruleRemove {id}  ------------------>  ide.rules.remove    -> data
+ *     editorSet {key, value}  ----------->  VSCode's user settings (no bridge) -> editor {editor}
+ *                     <-------------------  editor {editor} also after a change in VSCode's settings
  *
  * The host validates every incoming message with `parseSettingsMessage` and drops invalid
  * ones; the webview is treated as untrusted input.
@@ -22,6 +24,7 @@
 
 import type { IdeModelsResult, IdeRulesResult, IdeSettingsResult, IdeStatusResult } from '../bridgeProtocol';
 import type { ServerHelp } from './serverCommand';
+import { editorValue, type EditorSettingValue } from './editorSettings';
 import { FIX_ACTIONS, type FixAction } from './settingsModel';
 
 /** Longest key, role, model or name the host accepts, in characters. */
@@ -57,7 +60,9 @@ export type SettingsWebviewMessage =
    */
   | { type: 'ruleAdd'; text: string; duration: string; scope: 'session' | 'project' | 'global' }
   /** End a temporary rule before it expires (`ide.rules.remove`). */
-  | { type: 'ruleRemove'; id: number };
+  | { type: 'ruleRemove'; id: number }
+  /** Store an editor setting (`EDITOR_SETTINGS`) in VSCode's user settings. */
+  | { type: 'editorSet'; key: string; value: boolean | number };
 
 /** Everything the dialog shows (the `data` message). */
 export interface SettingsData {
@@ -75,6 +80,8 @@ export interface SettingsData {
   rootInstallCommand: string;
   /** `ide.rules.list`: the temporary rules that count now; `null` if it failed. */
   rules?: IdeRulesResult | null;
+  /** The editor's own settings of `EDITOR_SETTINGS`, read from VSCode, not from calu. */
+  editor?: EditorSettingValue[];
   /** Messages for requests that failed, e.g. "Settings: the database is not reachable". */
   problems: string[];
 }
@@ -90,13 +97,15 @@ export type SettingsHostMessage =
   | { type: 'saved'; key: string; value?: unknown; unset?: boolean }
   /**
    * A request failed. `key`: the setting (show the message at its row), or one of "models",
-   * "status", "load", "fix", "rules" for the other requests.
+   * "status", "load", "fix", "rules", "editor" for the other requests.
    */
   | { type: 'error'; key: string; message: string }
   /** The environment check ran again. */
   | { type: 'status'; status: IdeStatusResult }
   /** A long request started (`busy: true`) or ended; `what` names it for a progress text. */
-  | { type: 'busy'; busy: boolean; what: string };
+  | { type: 'busy'; busy: boolean; what: string }
+  /** The editor settings changed (in the dialog or in VSCode's settings): their new values. */
+  | { type: 'editor'; editor: EditorSettingValue[] };
 
 /**
  * Validate a message received from the settings webview.
@@ -165,6 +174,10 @@ export function parseSettingsMessage(raw: unknown): SettingsWebviewMessage | und
     }
     case 'ruleRemove':
       return Number.isSafeInteger(m.id) && (m.id as number) > 0 ? { type: 'ruleRemove', id: m.id as number } : undefined;
+    case 'editorSet': {
+      const value = editorValue(m.key, m.value);
+      return value === undefined ? undefined : { type: 'editorSet', key: m.key as string, value };
+    }
     default:
       return undefined;
   }
@@ -175,11 +188,13 @@ export function parseSettingsMessage(raw: unknown): SettingsWebviewMessage | und
  *
  * @param message The request.
  * @returns The setting's key for `set` and `unset`; "models" for the model requests; "status"
- *   for `runStatus`; "rules" for `ruleAdd` and `ruleRemove`; "fix" for `fix` and
- *   `editChecker`; "load" for `load`.
+ *   for `runStatus`; "rules" for `ruleAdd` and `ruleRemove`; "editor" for `editorSet`; "fix"
+ *   for `fix` and `editChecker`; "load" for `load`.
  */
 export function errorKey(message: SettingsWebviewMessage): string {
   switch (message.type) {
+    case 'editorSet':
+      return 'editor';
     case 'set':
     case 'unset':
       return message.key;

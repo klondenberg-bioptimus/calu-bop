@@ -13,6 +13,10 @@
  *     runStatus                 ──► ide.status          ──► status | error {key: "status"}
  *     fix {action}              ──► the `fix` callback (install, update, terminal, clipboard, browser)
  *     ruleAdd / ruleRemove      ──► ide.rules.add / ide.rules.remove ──► data | error {key: "rules"}
+ *     editorSet {key, value}    ──► VSCode's user settings (`EDITOR_SETTINGS`) ──► editor | error {key: "editor"}
+ *
+ * The dialog also shows those editor settings, which are VSCode's, not calu's; a change made
+ * in VSCode's own settings editor is posted as `editor` while the panel is open.
  *
  * A `set` may also ask whether to switch a related setting on (`offerRelated`); nothing changes
  * without a yes.
@@ -27,11 +31,22 @@ import type { IdeModelsResult, IdeRulesResult, IdeSettingsResult, IdeStatusResul
 import { renderHtml } from './chatView';
 import type { ServerHelp } from './shared/serverCommand';
 import { errorKey, parseSettingsMessage, type SettingsHostMessage, type SettingsWebviewMessage } from './shared/settingsMessages';
+import { EDITOR_SETTINGS, editorValues, type EditorSettingValue } from './shared/editorSettings';
 import { enableOffer } from './shared/humanDiffs';
 import type { FixAction } from './shared/settingsModel';
 
 /** View type of the panel. */
 export const SETTINGS_VIEW_TYPE = 'calu.settings';
+
+/**
+ * Read the editor settings the dialog shows from VSCode.
+ *
+ * @returns Their values (`editorValues`): the value in force, from any settings scope.
+ */
+function currentEditorValues(): EditorSettingValue[] {
+  const config = vscode.workspace.getConfiguration();
+  return editorValues((key) => config.get(key));
+}
 
 /** What the panel needs from the rest of the extension. */
 export interface SettingsPanelHost {
@@ -95,7 +110,12 @@ export class SettingsPanel implements vscode.Disposable {
     panel.iconPath = vscode.Uri.joinPath(media, 'icon.svg');
     panel.webview.html = renderHtml(panel.webview, this.extensionUri, 'settings.js', ['settings.css'], 'calu Settings');
     panel.webview.onDidReceiveMessage((raw: unknown) => void this.receive(raw));
+    // A change in VSCode's own settings editor shows in the dialog at once.
+    const watch = vscode.workspace.onDidChangeConfiguration((change) => {
+      if (EDITOR_SETTINGS.some((spec) => change.affectsConfiguration(spec.key))) this.postEditor();
+    });
     panel.onDidDispose(() => {
+      watch.dispose();
       if (this.panel === panel) this.panel = undefined;
     });
     this.panel = panel;
@@ -214,7 +234,22 @@ export class SettingsPanel implements vscode.Disposable {
           await this.sendData(this.project);
         });
         return;
+      case 'editorSet':
+        // VSCode's own setting: stored in the user settings, without the bridge. A value in
+        // the workspace settings would still win over it; the dialog then shows that value.
+        await vscode.workspace.getConfiguration().update(message.key, message.value, vscode.ConfigurationTarget.Global);
+        this.postEditor();
+        return;
     }
+  }
+
+  /**
+   * Send the editor settings (`EDITOR_SETTINGS`) as VSCode has them now.
+   *
+   * @returns Nothing; does nothing if the panel is closed.
+   */
+  private postEditor(): void {
+    this.post({ type: 'editor', editor: currentEditorValues() });
   }
 
   /**
@@ -284,6 +319,7 @@ export class SettingsPanel implements vscode.Disposable {
       serverHelp: this.host.serverHelp(),
       rootInstallCommand: this.host.rootInstallCommand(),
       rules,
+      editor: currentEditorValues(),
       problems,
     });
   }
