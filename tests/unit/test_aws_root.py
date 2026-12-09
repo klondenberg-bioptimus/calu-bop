@@ -160,3 +160,42 @@ def test_bedrock_model_gets_a_client_made_as_root(
     assert client.meta.region_name == BEDROCK_EU_REGION
     assert "<lambda>" in working_as_user  # the client itself was created as root
     assert client._request_signer._credentials.method == "calu-as-root"
+
+
+def test_session_and_client_read_a_named_profile_as_root(
+    isolated_aws: Path, monkeypatch: pytest.MonkeyPatch, working_as_user: list[str]
+) -> None:
+    """With `AWS_PROFILE` set, a config only root can open still gives a session and a client.
+
+    This is the person's "profile not found": building the credential resolver reads the
+    config, and the user's file access could not open root's. The config is moved into place
+    only while an `as_root` call runs (calls nest) and moved away again after it.
+    """
+    config = isolated_aws / "config"
+    hidden = isolated_aws / "config.root-only"
+    hidden.write_text(
+        "[default]\naws_access_key_id = AKIDEXAMPLE\naws_secret_access_key = made-up\n"
+        "region = eu-west-1\n"
+    )
+    monkeypatch.setenv("AWS_PROFILE", "default")
+
+    depth = [0]
+
+    def only_as_root(work, *arguments):
+        working_as_user.append(getattr(work, "__name__", "work"))
+        if depth[0] == 0:
+            hidden.rename(config)
+        depth[0] += 1
+        try:
+            return work(*arguments)
+        finally:
+            depth[0] -= 1
+            if depth[0] == 0:
+                config.rename(hidden)
+
+    monkeypatch.setattr(asuser, "as_root", only_as_root)
+    session = aws_root.root_session()
+    assert session.get_scoped_config()["region"] == "eu-west-1"  # kept from the root read
+    client = aws_root.client_as_root("bedrock-runtime")
+    assert client.meta.region_name == "eu-west-1"
+    assert client._request_signer._credentials.method == "calu-as-root"

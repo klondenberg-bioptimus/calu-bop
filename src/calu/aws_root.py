@@ -12,6 +12,10 @@ checker failed (KeyError: '7505...')".
                                                   └─ asuser.as_root: a fresh botocore
                                                      session resolves them as root
 
+The session itself is built as root as well (`root_session`): botocore reads the config when
+it builds its credential resolver, and with `AWS_PROFILE` set a config the user cannot open is
+"The config profile (default) could not be found".
+
 Root's AWS files then decide what runs as root: a `credential_process` in the config is a
 program botocore starts with calu's real uid. `unsafe_aws_files` reports the files another
 user could change, and calu refuses to work as another user while there is one.
@@ -182,19 +186,31 @@ def root_session() -> Any:
 
     Before `asuser.enter`, or without it, this is botocore's ordinary session. After it, the
     session's credentials are resolved and refreshed with root's file access (see the
-    module); its config is read when a client is created, so create clients with
-    `client_as_root`.
+    module). The session is built with root's file access too: building the credential
+    resolver reads the AWS config (`metadata_service_timeout`, the profile), and with
+    `AWS_PROFILE` set a config the user cannot open is "profile not found". botocore keeps
+    the config it read, so later lookups in other threads do not open the file again.
+    Create clients with `client_as_root`, which reads the rest of the config as root.
 
     Returns:
         A `botocore.session.Session`.
     """
     from botocore.session import get_session
 
-    session = get_session()
-    if asuser.active() is not None:
-        resolver = session.get_component("credential_provider")
-        resolver.insert_before("env", _provider())
-    return session
+    def build() -> Any:
+        """Create the session and put the root provider first; runs as root after `enter`.
+
+        Returns:
+            The session.
+        """
+        session = get_session()
+        if asuser.active() is not None:
+            resolver = session.get_component("credential_provider")
+            resolver.insert_before("env", _provider())
+            session.get_scoped_config()  # read now, as root, and kept by the session
+        return session
+
+    return asuser.as_root(build)
 
 
 def client_as_root(service: str, region: str | None = None) -> Any:
