@@ -3,7 +3,8 @@
 [![checks](https://github.com/kadeng/calu/actions/workflows/checks.yml/badge.svg)](https://github.com/kadeng/calu/actions/workflows/checks.yml) ![status: alpha, mostly functional but not completely tested](https://img.shields.io/badge/status-alpha-orange)
 
 Calu runs [Claude Code](https://claude.com/claude-code) and has independent checker agents
-judge every step before it runs. Enable or disable these features during a session, modify rules on the fly. Your choice.
+judge every step before it runs. You can switch these features on or off and change the
+rules while a session runs.
 
 - Calu is a **coding harness that wraps and extends Claude Code**. It has what you expect from a
     coding harness: a fully featured VSCode extension supporting parallel sessions, a web interface, a terminal UI and an Android app.
@@ -194,9 +195,9 @@ Calu is a layer on top of Claude Code and leaves it unchanged.
 | Permission rules and auto mode | They work as before. |
 | The account | Claude Code uses the account that the machine is signed in with. |
 
-Calu supports Claude Code and no other agent. Calu is not a sandbox. Calu is not meant for
-development without a person. Its purpose is that you do not have to watch every step, so
-that you can use the time to read and write code yourself.
+Calu works with Claude Code only, and it is not a sandbox. It is meant for development
+with a person: you do not have to watch every step, and you can spend that time reading
+and writing code yourself.
 
 </details>
 
@@ -542,8 +543,8 @@ use several clients at once.
 - The [VSCode extension](extensions/vscode) is the recommended full fledged UI, including for multi-agent sessions. It shows agent chats (one per top level dir in the Workspace) next to the code. It has a tab for each subagent, a diff for every edit, approval cards, comments on lines,
 questions about code, editable checker' instructions and all settings. It works in Remote-SSH, WSL and dev container windows.
 - The web interface (`calu web`) has the chat, the configuration, the sessions of every
-   machine and the steps that wait for you. May even be used across machines for cloud-based
-   setups.
+   machine and the steps that wait for you. It also works from another machine, for
+   example when the sessions run in the cloud.
 - The terminal command `calu attach` opens a full-screen client. It also has a line client
    for pipes.
 - The [Android app](extensions/android) is designed to allow you to unblock coding sessions
