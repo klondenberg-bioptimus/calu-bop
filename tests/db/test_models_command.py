@@ -8,6 +8,7 @@ import anyio
 import pytest
 
 from calu import admin, cli
+from calu.config import BEDROCK_EU_HAIKU
 from calu.credentials import CredentialStore
 from calu.db import Db, connect
 from calu.model_choice import ModelChoice
@@ -107,7 +108,7 @@ async def test_setup_chooses_the_model_on_a_fresh_database_only(
         await admin.set_setting(db, "claude.use_bedrock", True)
         await admin.set_checker(db, "honesty", enabled=True)
         loaded = await ConfigStore(db, Path("/w")).load()
-        bedrock = "bedrock:eu.anthropic.claude-haiku-4-5-20251001-v1:0"
+        bedrock = BEDROCK_EU_HAIKU
         assert loaded.config.edit_checker.model == bedrock
         assert loaded.config.context.summarizer_model == bedrock
         assert loaded.checkers["honesty"].model == bedrock

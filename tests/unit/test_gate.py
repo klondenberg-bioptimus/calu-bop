@@ -871,7 +871,9 @@ async def test_held_steps_are_held_again_when_one_of_them_escalates(tmp_path: Pa
         request = (await rec.wait_for(EscalationRequest))[0]
         for step in others:
             tg.start_soon(gate, step)
-        await anyio.sleep(0.1)
+        # Every other step comes to the hold of the open decision and says so; waiting for
+        # that, not for a fixed time, keeps a slow machine from deciding too early.
+        await wait_until(lambda: len([e for e in rec.of(Log) if "waits" in e.message]) >= 9)
         assert not results, "a step was answered while the first decision was open"
 
         await session.decide_escalation(request.escalation_id, "allow", None)
