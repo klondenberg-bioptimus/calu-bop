@@ -38,3 +38,23 @@ def isolated_container_registry(tmp_path_factory: pytest.TempPathFactory, monkey
     path = tmp_path_factory.mktemp("state") / "calu" / container_registry.FILE_NAME
     monkeypatch.setattr(container_registry, "default_path", lambda: path)
     return path
+
+
+@pytest.fixture(autouse=True)
+def usual_umask():
+    """Run every unit test with the umask 022, whatever the umask of whoever runs the tests.
+
+    Tests compare the modes of files they create (644) and create socket directories that
+    calu trusts only when nobody else may write them. Under a umask of 002 both would differ
+    from what the tests assume. The umask is the process's; it is restored after the test.
+
+    Yields:
+        Nothing.
+    """
+    import os
+
+    before = os.umask(0o022)
+    try:
+        yield
+    finally:
+        os.umask(before)

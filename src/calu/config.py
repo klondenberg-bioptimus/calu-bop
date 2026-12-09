@@ -1343,8 +1343,9 @@ class DebugLogConfig(ConfigModel):
     failures, for example when an honesty review fails or a model call raises. "INFO" also
     writes the events. It notes when a write makes an honesty review due, and when the review
     starts and finishes. It notes when a checker or a reviewer starts and when it answers.
-    It also notes each tool call's decision. "DEBUG" also writes the details and the durations. It notes
-    each phase of an honesty review, every model call and the input of each tool call. It
+    It also notes each tool call's decision. "DEBUG" also writes the details and the
+    durations. It notes each phase of an honesty review, every model call and the input of
+    each tool call. It
     also notes the programs calu runs for the honesty state, with their arguments, working
     directory, exit code and duration."""
     path: str = ""
