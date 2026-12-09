@@ -102,3 +102,9 @@ engine. Notes: record, "Capability requests instead of an all-or-nothing sandbox
 - The length guard of the checker instructions has allowances for the generated-code
   sections and the owner's AI-slop rule. A checker suggested shortening the sections
   instead; not weighed yet.
+- `calu container join` stores the `user` login for root only. The container-setup skill and
+  DOCUMENTATION.md ("In a dev container") copy the encrypted entry into the unprivileged
+  user's store after the join. An option of the join itself (for example `--login-for dev`)
+  would make the extra step unnecessary and repeat it at every join. A sudo-capable `dev` as
+  the container's default user (`calu container create --user dev --sudo`, `USER dev`) was
+  discussed with the owner on 2026-12-09 as the simpler arrangement; not designed yet.

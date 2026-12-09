@@ -4273,6 +4273,34 @@ With an unprivileged user, VSCode may write as root while Claude writes as `dev`
 of them created may not be writable for the other. Attach VSCode as `dev` too, or give `dev`
 the checkout through a shared group and a default ACL.
 
+**VSCode as `dev`.** The Dev Containers extension starts its server in the container as
+`remoteUser`, else as the container's default user. A `su` in `.bashrc` does not change that
+and breaks the attach. For a running container, set it in the container's attach configuration
+("Dev Containers: Open Named Container Configuration File", or "Open Attached Container
+Configuration File" for every container of the image) and attach again:
+
+```json
+{ "remoteUser": "dev", "workspaceFolder": "/projects/shop" }
+```
+
+A devcontainer takes `remoteUser` from its `devcontainer.json`; a new container can get
+`USER dev` in its Dockerfile or `docker run --user dev`.
+
+**The login for `dev`.** `join` stores the `user` login in root's store in the container only,
+so `calu start` and the VSCode extension as `dev` say "There is no calu login on this machine".
+Copy the entry, which stays encrypted with the user password, into `dev`'s store after every
+join (the second command prints `user  (password)`):
+
+```bash
+docker exec mydev python3 -c 'import json; print(json.dumps(json.load(open("/etc/calu/credentials.json"))["entries"]["user"]))' \
+  | docker exec -i -u dev mydev calu credential set user --entry
+docker exec -u dev mydev calu credential list
+```
+
+Do this only when the store has a user password. Without one the entry is unencrypted, and
+Claude Code, which runs as `dev`, could read the login. `calu wizard` checks that and copies
+the entry when the container has an unprivileged user.
+
 ### The sandbox in a container
 
 Claude Code's sandbox needs bubblewrap, and bubblewrap needs user namespaces. A container

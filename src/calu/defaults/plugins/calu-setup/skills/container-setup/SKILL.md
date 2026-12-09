@@ -17,6 +17,9 @@ Docker network `calu`. The container stays up (`--restart unless-stopped`).
   not a sudo password, not an API key. Do not look into `/etc/calu`, `/var/lib/calu`,
   `~/.config/calu` or `.env` files. Give the person the exact command for a step that needs
   one, to run in a terminal of their own, and wait until they say it is done.
+  The one exception is the copy of the login in step 4: its two commands read root's store
+  in the container, print only the name of the encryption method, and pass the encrypted
+  entry on without showing it. Run them exactly as written there.
 - Steps that are always the person's: `calu setup`, `calu container join`, `calu keys set`,
   typing the password into the server's tmux session, `calu login` in the container (it
   opens a browser sign-in), `calu project add`, and anything with `sudo`.
@@ -54,7 +57,7 @@ If `calu doctor` reports no credential store or no database: the person runs
 | Question | Options | Recommend |
 |---|---|---|
 | Which container | an existing one from `status`; a devcontainer of the project; a new one from calu's image | what the person already works in |
-| Who runs Claude Code | root only; root and an unprivileged user (calu as root, Claude Code as the user) | the user: the operating system keeps it away from calu's login and keys, and files it writes in the mounted folder stay the person's |
+| Who runs Claude Code | root only; root and an unprivileged user (calu as root, Claude Code as the user) | the user: the operating system keeps it away from calu's login and keys, and files it writes in the mounted folder stay the person's; the editor should then run as that user too (step 7a) |
 | Claude Code's sandbox | on: the container needs `seccomp`, `systempaths` (and on AppArmor hosts `apparmor`) unconfined, which makes it less isolated from the host; off: no such options, and the project needs `claude.sandbox.enabled` false | on |
 | The project folder | an existing checkout; a git repository to clone; an empty folder | - |
 
@@ -108,6 +111,40 @@ checkout was pushed to and the host's commit, not another repository's `main`:
 commit must be pushed there. After an upgrade on the host, join again: it installs the new
 commit.
 
+### The login for the unprivileged user
+
+The join stores the login in root's store in the container only (`calu credential set user
+--entry`, as root). The person's own commands as the unprivileged user (`calu start`,
+`calu attach`, the VSCode extension's chat) find no login then and say "There is no calu
+login on this machine". So whenever the container has such a user (created in step 3 or there
+before), copy the entry into that user's store after the join, with the person's approval.
+Neither command needs a password, so the wizard runs them. First check what protects the
+entry:
+
+```bash
+docker exec NAME python3 -c 'import json; print(json.load(open("/etc/calu/credentials.json"))["entries"]["user"]["kdf"])'
+```
+
+- `argon2id`: the user password encrypts it. Copy it; the entry stays encrypted on its way:
+
+  ```bash
+  docker exec NAME python3 -c 'import json; print(json.dumps(json.load(open("/etc/calu/credentials.json"))["entries"]["user"]))' \
+    | docker exec -i -u USER NAME calu credential set user --entry
+  docker exec -u USER NAME calu credential list     # shows: user  (password)
+  ```
+
+- `none`: do not copy it. Claude Code runs as that user, and a login without a password in
+  its store would let the agent decide its own escalations and change the checkers. Tell the
+  person: a user password first (`sudo calu setup --set-password` on the host, the person's
+  step), then the join again, then the copy.
+
+If the container has no `python3`, give the person the two lines with another JSON tool
+there (`jq -c .entries.user`), or skip the copy and say what is missing.
+
+The copy is needed again after every join, since the join writes root's entry anew. After
+it, the user's clients ask for the user password: `calu start` at each start, the editor
+once per bridge process.
+
 `calu doctor` run as root in a container with the sandbox options can say that bubblewrap
 cannot create a sandbox; as an unprivileged user it can. Whether Claude Code's sandbox
 starts as root there is not tested yet: say so when the person chose root only.
@@ -149,9 +186,8 @@ the container the server is not running: it needs the password again.
 - **A start script under version control**, e.g. `scripts/calu-container.sh`: the
   `calu container create` line with this project's choices, followed by the person's steps
   as comments. No password, key or token in it. Commit only when the person asks.
-- **The editor**: VSCode attaches with "Dev Containers: Attach to Running Container"; calu's
-  extension is installed in the container's window from a `.vsix` built from calu's source
-  (`extensions/vscode`: `npm ci && npm run package`).
+- **The editor**: see step 7a; always ask about it when the container has an unprivileged
+  user.
 - **Language servers** for calu's honesty checks: the language's server installed in the
   container (for Python `basedpyright`, e.g. as a dev dependency of the project). calu finds
   it in the project's tools or on the path; `honesty.language_servers` names another one.
@@ -159,16 +195,62 @@ the container the server is not running: it needs the password again.
   (`.claude/skills/honest-code/`, from the path this session's instructions name) only when
   the person also wants it in Claude Code sessions without calu.
 
+## 7a. VSCode as the unprivileged user
+
+VSCode attaches with "Dev Containers: Attach to Running Container". It starts its server in
+the container as the container's default user, usually root. Then the files the person
+saves and creates in the editor belong to root, and the unprivileged user (and Claude Code,
+which runs as that user) cannot change them. The editor should run as the same user as
+Claude Code. Explain this, then offer the variants below, with your recommendation first.
+
+The Dev Containers extension reads the user from `remoteUser` when it attaches. Nothing
+inside a running container is read for that: a `su` in `.bashrc` or `.profile` breaks the
+attach (the extension starts shells there to read the environment and start its server),
+`.env` is not read, and `postAttachCommand` runs after the server has started.
+
+| Variant | Where | Applies to | Running container |
+|---|---|---|---|
+| Named container configuration (recommend for an existing container) | "Dev Containers: Open Named Container Configuration File", pick the container; the file is `nameConfigs/<container>.json` in the extension's global storage on the machine where it runs | this container name, across new image versions | yes, from the next attach |
+| Image configuration | "Dev Containers: Open Attached Container Configuration File"; `imageConfigs/<image, URL-encoded>.json` | every container of that image and tag; a new tag needs a new file | yes, from the next attach |
+| `remoteUser` in `.devcontainer/devcontainer.json` (recommend for a devcontainer) | the project, under version control | "Reopen in Container", the container the devcontainer builds | no: a rebuild |
+| The container's default user | `USER dev` in the Dockerfile, or `docker run --user dev` | everything that runs without `-u`: VSCode, `docker exec` | no: a new container |
+
+The content of the two configuration files, with the real names filled in:
+
+```json
+{ "remoteUser": "dev", "workspaceFolder": "/projects/shop" }
+```
+
+The person reattaches after a change (close the remote window, attach again). Find the image
+name with `docker inspect -f '{{.Config.Image}}' NAME`; let the command create the file, which
+picks the encoding of the name.
+
+Help the person set it up. The configuration files belong to the person's VSCode, not to the
+container: give them the content and the command that opens the file, or, when the person asks
+and VSCode runs on this machine, write it there after showing it. Do not edit `devcontainer.json`
+or a Dockerfile of the project without the person's approval.
+
+With the default user changed, `docker exec` without `-u root` also runs as that user, so the
+lines of step 6 (tmux, `calu container serve`) need `-u root` then.
+
+A terminal profile in VSCode that runs `su - dev` changes the terminals only; the files the
+editor saves stay root's. Say so if the person asks for it.
+
+In the editor's window calu's extension is installed in the container from the `.vsix` of
+calu's release (the pre-release `vscode-extension-latest` on GitHub) or built from calu's
+source (`extensions/vscode`: `npm ci && npm run package`). As the unprivileged user its chat
+needs the login of step 4 and asks for the user password once per bridge process.
+
 ## 8. At the end
 
 Tell the person, with the real names filled in:
 
 ```bash
 docker exec -it NAME tmux attach -t calu           # the server; detach with Ctrl-b d
-docker exec -it -w /projects/shop NAME calu start  # a session
+docker exec -it -u USER -w /projects/shop NAME calu start  # a session (as root: no -u)
 docker exec -it [-u USER] NAME bash                # a shell
 ```
 
 After an update of calu on the host: `calu db migrate`, then `calu container join NAME`
-again (both the person's). Removing everything (ask first):
+again (both the person's), then the copy of the login of step 4 for the unprivileged user. Removing everything (ask first):
 `docker rm -f NAME && docker volume rm NAME-home`; the project folder on the host stays.
