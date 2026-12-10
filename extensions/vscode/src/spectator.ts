@@ -76,10 +76,16 @@ export interface SpectatorDeps {
 }
 
 /** One opened entry: the two documents of a diff's tab, or the one document of a read's. */
-interface Shown {
+interface Opened {
   readonly key: string;
   readonly left?: vscode.Uri;
   readonly right: vscode.Uri;
+}
+
+/** An opened entry, and whether a tab with its documents was open before the spectator opened it. */
+interface Shown extends Opened {
+  /** True when the tab was there before: it is the person's, and the spectator never closes it. */
+  readonly existed: boolean;
 }
 
 /** The spectator mode of one window. */
@@ -274,14 +280,16 @@ export class Spectator implements vscode.Disposable {
     if (action.kind === 'close') {
       const shown = this.shown;
       this.shown = undefined;
-      if (!shown || shown.key !== action.entry.key) return;
+      if (!shown || shown.key !== action.entry.key || shown.existed) return;
       for (const tab of vscode.window.tabGroups.all.flatMap((group) => group.tabs)) {
-        // A tab the person kept (double click, an edit) or pinned stays open.
-        if (this.isShown(tab, shown) && tab.isPreview && !tab.isPinned) await vscode.window.tabGroups.close(tab, true);
+        // A tab the person kept (double click, an edit), pinned or has unsaved changes in stays open.
+        if (this.isShown(tab, shown) && closable(tab)) await vscode.window.tabGroups.close(tab, true);
       }
       return;
     }
-    this.shown = await this.open(action.entry);
+    const before = new Set(vscode.window.tabGroups.all.flatMap((group) => group.tabs).map(tabKey));
+    const opened = await this.open(action.entry);
+    this.shown = { ...opened, existed: before.has(openedKey(opened)) };
   }
 
   /**
@@ -292,7 +300,7 @@ export class Spectator implements vscode.Disposable {
    * @param entry The diff or read.
    * @returns The opened tab's documents.
    */
-  private async open(entry: SpectatorEntry): Promise<Shown> {
+  private async open(entry: SpectatorEntry): Promise<Opened> {
     if (isRead(entry)) {
       const file = this.fileOf(entry);
       if (!file) throw new Error(`no folder to open ${entry.path} in`);
@@ -348,13 +356,40 @@ export class Spectator implements vscode.Disposable {
    * @returns True for a diff tab with the same two documents, or, for a read, a text tab
    *   of its file.
    */
-  private isShown(tab: vscode.Tab, shown: Shown): boolean {
-    const input = tab.input;
-    if (!shown.left) return input instanceof vscode.TabInputText && input.uri.toString() === shown.right.toString();
-    return (
-      input instanceof vscode.TabInputTextDiff &&
-      input.original.toString() === shown.left.toString() &&
-      input.modified.toString() === shown.right.toString()
-    );
+  private isShown(tab: vscode.Tab, shown: Opened): boolean {
+    return tabKey(tab) === openedKey(shown);
   }
+}
+
+/**
+ * Name the documents of a tab, so that two tabs with the same documents get the same key.
+ *
+ * @param tab Any tab.
+ * @returns `text <uri>` for a text tab, `diff <left> <right>` for a diff tab, "" for another kind.
+ */
+function tabKey(tab: vscode.Tab): string {
+  const input = tab.input;
+  if (input instanceof vscode.TabInputText) return `text ${input.uri.toString()}`;
+  if (input instanceof vscode.TabInputTextDiff) return `diff ${input.original.toString()} ${input.modified.toString()}`;
+  return '';
+}
+
+/**
+ * Name the documents of an opened entry in the form of `tabKey`.
+ *
+ * @param opened The opened entry.
+ * @returns The key a tab of it has.
+ */
+function openedKey(opened: Opened): string {
+  return opened.left ? `diff ${opened.left.toString()} ${opened.right.toString()}` : `text ${opened.right.toString()}`;
+}
+
+/**
+ * Tell whether the spectator may close a tab it showed.
+ *
+ * @param tab A tab with the shown entry's documents.
+ * @returns True only for a preview tab that is not pinned and has no unsaved changes.
+ */
+function closable(tab: vscode.Tab): boolean {
+  return tab.isPreview && !tab.isPinned && !tab.isDirty;
 }

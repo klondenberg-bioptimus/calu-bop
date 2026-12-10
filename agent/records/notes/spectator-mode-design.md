@@ -78,7 +78,9 @@ toggle button in a suitable place."
    diffs: `toGitUri(file, "HEAD")` against the file, cursor at `start_line`; a file outside a
    git repository falls back to the edit diff. Closing: the extension closes only the tab it
    opened, and only while it is still a preview tab; a tab the user pinned or kept (double
-   click, an edit) stays.
+   click, an edit) stays. A tab with unsaved changes (`isDirty`) stays, and so does a tab with
+   the same documents that was open before the entry was shown (the owner, 2026-12-09: the
+   spectator must never close a modified tab).
 
 ### 3.3 Reads (the owner, 2026-12-09)
 

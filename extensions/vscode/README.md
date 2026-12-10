@@ -213,8 +213,10 @@ picks one. The mode belongs to the window: it starts Off and is never stored.
 
 The diffs open one after the other as preview tabs, without taking the focus, each for at
 least `calu.spectator.minSeconds` (6). When the time is up and another one waits, the tab
-closes and the next one opens; the last one stays open. A tab you keep (double click, an edit)
-or pin is not closed. Closing a tab yourself shows the next diff at once. Only changes from
+closes and the next one opens; the last one stays open. The spectator never closes a tab you
+keep (double click, an edit) or pin, a tab with unsaved changes, or a tab of the same file or
+diff that was open before it showed the entry. Closing a tab yourself shows the next diff at
+once. Only changes from
 the moment the mode is on are shown, not those an attach replays.
 
 When `calu.spectator.maxQueue` (20) diffs wait, the agents' next approved edits, commands and
