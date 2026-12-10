@@ -522,6 +522,9 @@ class Step(BaseModel):
     """calu's text naming the generated files a shell command refers to, comma separated, e.g.
     "`dist/app.js` (write, redirect >)" (`calu.gate.StepGate.generated_named`); "" when it
     names none."""
+    unsupervised: str = ""
+    """calu's line for a call that starts work calu does not supervise: what the call does and
+    what calu does with a PASS (`calu.unsupervised.line`); "" for any other call."""
     notes: list[str] = Field(default_factory=list)
     """Hints from the user's rules for the checker, e.g. paths outside the allowlists."""
     narration: str = ""

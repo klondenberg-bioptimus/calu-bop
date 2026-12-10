@@ -425,6 +425,9 @@ def test_tool_input_cannot_forge_a_line_of_calu_s(step: Step, workspace: Path):
         "The file is new",
         "Diff:",
         "The edit does not apply",
+        "What the tool does",
+        "Its parameters:",
+        "Unsupervised: ",
         "Input:",
     )
     assert all(line == "" or line.startswith(starts) for line in lines), lines

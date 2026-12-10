@@ -85,6 +85,9 @@ motion is checked itself:
   starting one buys no unchecked work. The gate still sends the task itself to the subagent
   checker before the subagent starts (`StepGate`'s `reviews_task`, `check_subagent_tasks`): a
   subagent must not be handed what was refused to Claude, and later checks need its task.
+  A subagent with isolation "remote" runs in Anthropic's cloud, where no tool call of it
+  reaches the gate. The gate sends that call to the command checker, and the setting
+  `unsupervised.remote` decides about its PASS (`calu.unsupervised`).
 * `SendMessage` is how the main agent relays a client's message to one of its subagents
   (`calu.protocol.messages`, `chat.send {to: <agent id>}`). Checking it would put a checker call
   and a possible denial in the way of calu's own relay. The free route holds **only while the

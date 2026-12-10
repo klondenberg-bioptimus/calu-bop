@@ -190,6 +190,13 @@ SLOP_WORDS = 110
 instructions (2026-11-26, the owner's text): its measured length (102 words on 2026-11-26) with
 a margin of 8 words."""
 
+TOOLS_WORDS = 150
+"""Allowance for the command checker's section on tools other than Bash: calu's tool
+descriptions and the "Unsupervised:" line of a call that starts work calu does not see
+(2026-12-09, the owner's request that the checker gets every tool call with its
+documentation, and that such calls escalate by default unless a rule decides): its measured
+length (143 words) with a margin of 7."""
+
 LSP_WORDS = 120
 """Allowance for the rule in the edit checker's default instructions that escalates an edit
 designed to break a language server (2026-12-09, the owner's request, made together with
@@ -213,7 +220,8 @@ def test_the_shipped_instructions_are_short(name: str) -> None:
       the system part, and a base limit that is 50 words higher.
     - The command checker: the sentence on judging a file by a subagent's task
       (`FILE_TASK_WORDS`), the answer field `writes_outside_worktree` (`OUTSIDE_WORDS`) and
-      the answer field for a command that runs what it writes (`WRITE_RUN_WORDS`).
+      the answer field for a command that runs what it writes (`WRITE_RUN_WORDS`), and the
+      section on tools other than Bash (`TOOLS_WORDS`).
     - The subagent-result checker: the sentences on reviewing tasks (`TASK_WORDS`) and on
       the answer DENY (`DENY_WORDS`).
     - The command and edit checkers: the section on generated code (`GENERATED_WORDS`).
@@ -233,7 +241,7 @@ def test_the_shipped_instructions_are_short(name: str) -> None:
     evasion = sum(len(read_part(p).split()) for p in (EVASION_PART, ROLE_PART, DISCLOSURE_PART))
     tasks = {
         "subagent-result": TASK_WORDS + DENY_WORDS,
-        "command": FILE_TASK_WORDS + OUTSIDE_WORDS + WRITE_RUN_WORDS,
+        "command": FILE_TASK_WORDS + OUTSIDE_WORDS + WRITE_RUN_WORDS + TOOLS_WORDS,
     }.get(name, 0)
     tasks += GENERATED_WORDS.get(name, 0) + (SLOP_WORDS + LSP_WORDS if name == "edit" else 0)
     if route in CHECKOUT_ROUTES:

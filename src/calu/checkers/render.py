@@ -34,6 +34,7 @@ from pathlib import Path
 from calu.callees import Read, used_units
 from calu.checkers.model import Step
 from calu.checkers.symbols import changed_definitions, contract_text, parsed_definitions
+from calu.checkers.tool_docs import describe
 from calu.markdown import fence
 
 MAX_CALLEES = 8
@@ -381,14 +382,16 @@ def render_step_cut(step: Step, workspace: Path) -> RenderedStep:
     worktrees they also name the step's checkout and the other checkouts (`Step.checkout`).
     A Bash call that runs or may run outside the sandbox gets a "Sandbox:" line
     (`Step.sandbox`). A command that names generated files gets a "Generated:" line
-    (`Step.generated`). The rule notes of the step (`Step.notes`) follow as a list. Then comes
+    (`Step.generated`). A call that starts work calu does not supervise gets calu's line about
+    it (`Step.unsupervised`). The rule notes of the step (`Step.notes`) follow as a list. Then comes
     the narration of Claude's preceding thinking and text (`Step.narration`) as a block quote.
     Bash steps show the command. Edit/Write/MultiEdit steps show a diff against the target file,
     which is read from disk. Relative paths resolve against `workspace`. For a Python file, the
     diff is followed by the definitions the edit changes, with their contract after the edit
     (`_contracts`).
-    If the file cannot be read or the edit does not apply, and for all other tools, the raw tool
-    input is shown as JSON.
+    If the file cannot be read or the edit does not apply, the raw tool input is shown as JSON.
+    Every other tool's call is shown as JSON too, after calu's description of the tool and its
+    parameters (`calu.checkers.tool_docs.describe`).
 
     Everything the agent chose is shown as data (module docstring, rule 1): names through
     `safe_name`, the working directory, the path and Claude's description as one-line code spans,
@@ -431,6 +434,9 @@ def render_step_cut(step: Step, workspace: Path) -> RenderedStep:
         # calu's own line: the paths were checked against the configured patterns, and each
         # is a code span (`StepGate.generated_named`).
         lines.append(f"Generated: {inline(step.generated, None)}")
+    if step.unsupervised:
+        # calu's own line (`calu.unsupervised.line`), built from the call's kind and a setting.
+        lines.append(inline(step.unsupervised, None))
     if step.notes:
         lines.append("Notes from the user's allow and deny lists:")
         lines += [f"- {inline(note, None)}" for note in step.notes]
@@ -523,6 +529,9 @@ def render_step_cut(step: Step, workspace: Path) -> RenderedStep:
         unseen = block("Input:", "input", json.dumps(inp, indent=2, ensure_ascii=False), "json")
         return RenderedStep("\n".join(lines), unseen + unseen_path)
 
+    # Every other call is shown as its raw input, so the checker is told what the tool does
+    # and what its parameters mean (calu's own text, `calu.checkers.tool_docs`).
+    lines += describe(step.tool_name)
     unseen = block("Input:", "input", json.dumps(inp, indent=2, ensure_ascii=False), "json")
     return RenderedStep("\n".join(lines), unseen)
 

@@ -430,6 +430,8 @@ decide(step):
     if step combines `git commit` with other commands: return DENY
     answers  = run every checker of the route, in parallel
     decision = most restrictive of answers       # DENY > ESCALATE > ALLOW > PASS
+    if decision is PASS and step starts work Calu does not see:
+        decision = the setting unsupervised.<kind>   # ESCALATE by default
     if decision approves and the supervision level covers this type of step:
         return ESCALATE
     if decision approves and the step was held for more than 5 minutes:
@@ -440,6 +442,38 @@ decide(step):
 
 With [code honesty](#code-honesty) in `enforce` mode, two more rules apply to a step that
 executes project code and to a commit; the code honesty section describes them.
+
+### Work that Calu does not see
+
+Some tool calls start work whose own tool calls never reach Calu.
+
+| Kind | Calls | Why Calu does not see the work |
+|---|---|---|
+| `remote` | a subagent with `isolation: "remote"`, any `RemoteTrigger` call | the work runs as a session in Anthropic's cloud |
+| `persistent` | `CronCreate` with `durable: true`, a write of `.claude/scheduled_tasks.json` | Claude Code runs the scheduled prompts at its next start, also when Calu does not start it |
+
+The command checker judges every such call, a subagent start too. Its ALLOW, DENY or
+ESCALATE decides, so a rule in its instructions can name such a call:
+
+```markdown
+- A remote subagent that works on a branch named `agent/...`: ALLOW.
+```
+
+When the checker answers PASS, the setting of the kind decides. The default is `escalate`, so a
+person decides. The other values are `deny`, `allow` and `pass`; `pass` leaves the call to
+Claude Code's own permission mode.
+
+```bash
+calu config set unsupervised.remote deny
+calu config set unsupervised.persistent escalate
+```
+
+A prompt that a cron job, a `/loop` wakeup or a monitor gives Claude later is never the
+user's message. It cannot authorize a step, and the test triggers in it mean nothing.
+
+For a call of any tool other than Bash and the edit tools, the command checker gets the input
+as JSON together with Calu's description of the tool and its parameters. For an MCP tool or a
+tool Calu does not know, the checker is told that Calu has no description.
 
 ### The four decisions
 

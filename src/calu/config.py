@@ -1424,6 +1424,28 @@ class BuiltInRulesConfig(ConfigModel):
     uncommitted work, which Claude Code guards only for its own `ExitWorktree` tool."""
 
 
+UnsupervisedOutcome = Literal["escalate", "deny", "allow", "pass"]
+
+
+class Unsupervised(ConfigModel):
+    """What happens to a tool call that starts work calu does not supervise (`calu.unsupervised`).
+
+    The command checker judges every such call, an Agent call too. Its ALLOW, DENY or ESCALATE
+    decides, so a rule of the checker's instructions can name such a call. A PASS, from the
+    checker or from the rules, gets the outcome that the field of the call's kind sets:
+    "escalate" (a person decides), "deny", "allow", or "pass" (Claude Code's own permission
+    mode decides).
+    """
+
+    remote: UnsupervisedOutcome = "escalate"
+    """This field covers a subagent with isolation "remote" and any call of `RemoteTrigger`.
+    Such work runs in Anthropic's cloud, and calu does not see its tool calls."""
+    persistent: UnsupervisedOutcome = "escalate"
+    """This field covers a durable `CronCreate` job and any write of
+    `.claude/scheduled_tasks.json`. Claude Code runs the prompts of that file on its own at its
+    next start, also when calu does not run it."""
+
+
 class Config(ConfigModel):
     """The complete configuration with defaults for every field."""
 
@@ -1455,6 +1477,10 @@ class Config(ConfigModel):
     and the checkers' context names a subagent's task only by its short description."""
     auto_escalate: AutoEscalate = Field(default_factory=AutoEscalate)
     """Categories that always wait for the human (see `AutoEscalate`); all off by default."""
+    unsupervised: Unsupervised = Field(default_factory=Unsupervised)
+    """This section decides what happens to tool calls that start work calu does not
+    supervise, in Anthropic's cloud or after the session (see `Unsupervised`). By default a
+    PASS of such a call is escalated."""
     # Requirement 99; the refusal is `calu.gate.WORKTREES_OFF`.
     worktrees: bool = True
     """Whether Claude Code may make git worktrees of its own. That covers a subagent started
