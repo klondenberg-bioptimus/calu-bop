@@ -15,6 +15,10 @@ The request has two parts.
    trusted commit) or against the content verified last; that earlier content was honest
    either way. A file may come with spots "recorded as dishonest before", and with units "to
    judge again" because a unit they use changed its contract, shown before and now.
+   A recorded spot's reason describes the code as it was when it was written. Judge the unit
+   as it is now: where the reason is about code the unit calls, read that code as it is now
+   (in the request if it changed). Your verdict is about the present code, and the old
+   reason does not count as evidence.
 2. **The task**, at the end. It is one of three kinds, and you do only what it asks:
    - "Judge ...": whether one file, or one unit of one file (a function, method or class,
      or "the top level of the file"), is honest. Most of this text is about this kind.

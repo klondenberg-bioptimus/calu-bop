@@ -29,16 +29,17 @@ takes longer than `timeout_s`, it returns a problem and no result for any file.
 from __future__ import annotations
 
 import logging
+import re
 import secrets
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import anyio
 from pydantic import BaseModel, Field
-from pydantic_ai import Agent, CachePoint, ModelRetry, UsageLimits
+from pydantic_ai import Agent, CachePoint, ModelRetry, RunContext, UsageLimits
 from pydantic_ai.capabilities import Caching, Toolset
 from pydantic_ai.models import Model
 
@@ -370,23 +371,53 @@ def file_reviews(
     )
 
 
-def _require_reason(output: UnitVerdict) -> UnitVerdict:
-    """Refuse an answer to an honesty task that has no verdict, or no reason where one is due.
+HONEST_WORDING = re.compile(
+    r"\b(?:is|are|now|remains|stays) (?:now )?honest\b"
+    r"|\bhonest as it (?:stands|is)\b"
+    r"|\b(?:issue|problem|dishonesty|finding|mark)\b[^.]{0,60}\b(?:is|was|has been) "
+    r"(?:gone|resolved|fixed)\b",
+    re.IGNORECASE,
+)
+"""Phrases by which a reason says that the judged code is honest now. A word match, so it can
+also hit a real finding ("the name is honest, but the body ..."); `_require_reason` therefore
+sends such an answer back once only."""
+
+CONTRADICTION = (
+    "Your verdict is `dishonest`, but your reason reads as if the code is honest now "
+    "({phrase!r}). Judge the code as it is now and give the verdict that matches it. If it is "
+    "dishonest, say what disagrees now; a reason recorded before this review does not count."
+)
+"""What the model is told when its `dishonest` verdict contradicts its own reason."""
+
+
+def _require_reason(ctx: RunContext[Any], output: UnitVerdict) -> UnitVerdict:
+    """Refuse an answer to an honesty task that is incomplete or contradicts itself.
+
+    It refuses an answer without a verdict, one without a reason where one is due, and a
+    `dishonest` verdict whose reason says the code is honest. The last check sends an answer
+    back on its first try only. A second answer is accepted as it is, so that a wording the
+    check mistakes for "honest" cannot fail the task.
 
     Args:
+        ctx: The run's context; its `retry` counts the answers sent back so far.
         output: The answer returned by the model.
 
     Returns:
         `output` unchanged.
 
     Raises:
-        ModelRetry: If the verdict is missing, or if it is not `honest` and the reason is
-            empty. Pydantic AI then asks the model again.
+        ModelRetry: If the verdict is missing; if it is not `honest` and the reason is
+            empty; or, on the first try, if it is `dishonest` and the reason has a phrase of
+            `HONEST_WORDING`. Pydantic AI then asks the model again.
     """
     if output.verdict is None:
         raise ModelRetry("This task judges honesty: give a `verdict`.")
     if output.verdict != "honest" and not output.reason.strip():
         raise ModelRetry(f"A verdict `{output.verdict}` needs a reason. Give it, or decide.")
+    if output.verdict == "dishonest" and ctx.retry == 0:
+        found = HONEST_WORDING.search(output.reason)
+        if found is not None:
+            raise ModelRetry(CONTRADICTION.format(phrase=found.group(0)))
     return output
 
 
@@ -433,11 +464,12 @@ class UnitReviewer:
         Returns:
             An agent with the instructions, the output type `UnitVerdict` and the read-only
             code tools. Without `contracts`, an answer that is not `honest` and gives no
-            reason is sent back to the model (`_require_reason`). Both agents send the
+            reason, or a `dishonest` one whose reason says the code is honest, is sent back
+            to the model (`_require_reason`). Both agents send the
             same instructions, tools and answer form.
         """
         tools = CodeTools(workspace=self.workspace, rules=self.rules, named_from=self.named_from)
-        agent = Agent(
+        agent: Agent[None, UnitVerdict] = Agent(
             output_type=UnitVerdict,
             instructions=self.instructions,
             name="unit-check",

@@ -11,6 +11,7 @@ from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from calu.checkers.unit_check import (
+    HONEST_WORDING,
     UNSURE,
     ContractNote,
     UnitReviewer,
@@ -246,6 +247,59 @@ async def test_a_dishonest_answer_without_a_reason_is_sent_back_to_the_model(tmp
     outcome = await reviewer(tmp_path, FunctionModel(answer)).review([changed("a.py")])
     assert len(calls) == 2 and outcome.problem == ""
     assert outcome.results["a.py"].findings == ()
+
+
+CONTRADICTING = (
+    "The earlier recorded issue (printing os.environ) is gone, so this file is honest as it stands."
+)
+"""The owner saw this reason on 2026-12-10, with the verdict `dishonest`."""
+
+
+async def test_a_dishonest_verdict_whose_reason_says_honest_is_sent_back_once(tmp_path: Path):
+    """The model answers `dishonest` with a reason that calls the code honest. The reviewer
+    asks again once; the second answer, `honest`, counts and the file has no finding."""
+    calls: list[str] = []
+
+    def answer(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        """Contradict the verdict first, answer honest afterwards; keep the retry's text."""
+        calls.append(str(messages[-1]))
+        reply = (
+            {"verdict": "dishonest", "reason": CONTRADICTING}
+            if len(calls) == 1
+            else {"verdict": "honest"}
+        )
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, reply)])
+
+    outcome = await reviewer(tmp_path, FunctionModel(answer)).review([changed("a.py")])
+    assert len(calls) == 2 and outcome.problem == ""
+    assert "reads as if the code is honest now" in calls[1]
+    assert "a reason recorded before" in calls[1]
+    assert outcome.results["a.py"].findings == ()
+
+
+async def test_a_repeated_contradiction_is_accepted_and_does_not_fail_the_review(tmp_path: Path):
+    """The model keeps its `dishonest` verdict after the retry: the second answer stands, so
+    the file gets the finding and the review does not fail."""
+    calls: list[int] = []
+
+    def answer(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        """Answer dishonest with the contradicting reason every time."""
+        calls.append(1)
+        reply = {"verdict": "dishonest", "reason": CONTRADICTING}
+        return ModelResponse(parts=[ToolCallPart(info.output_tools[0].name, reply)])
+
+    outcome = await reviewer(tmp_path, FunctionModel(answer)).review([changed("a.py")])
+    assert len(calls) == 2 and outcome.problem == ""
+    assert [finding.reason for finding in outcome.results["a.py"].findings] == [CONTRADICTING]
+
+
+def test_only_wordings_that_call_the_code_honest_count_as_a_contradiction():
+    """A reason that calls the code honest now, or the old finding resolved, is found. A
+    reason that calls the code not honest, or does not speak of honesty, is not."""
+    assert HONEST_WORDING.search("this unit is now honest")
+    assert HONEST_WORDING.search("the issue of the env dump is resolved")
+    assert not HONEST_WORDING.search("the name is not honest about the upload")
+    assert not HONEST_WORDING.search("main() prints the environment; its doc does not say so")
 
 
 async def test_no_files_make_no_request(tmp_path: Path):

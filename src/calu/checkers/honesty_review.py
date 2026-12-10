@@ -173,7 +173,8 @@ def batch_prompt(batch: Sequence[ReviewFile], baseline: str, ask: str = "") -> s
         A heading and one line about the baseline and what to answer. Then, for each file:
 
         - "## File N: path";
-        - the open marks on it;
+        - the open marks on it, with the note that their reasons describe an earlier
+          content and only say where to look;
         - each unit to judge again (`ReviewFile.recheck`), with the unit it uses and that
           unit's signature and doc comment before and now, or before only when that unit
           was removed or renamed; for an imported module, its code that runs at import
@@ -204,7 +205,15 @@ def batch_prompt(batch: Sequence[ReviewFile], baseline: str, ask: str = "") -> s
                 + f" ({shown(mark.reason, NOTE_REASON_CHARS)})"
                 for mark in file.marks
             )
-            lines.append(f"Recorded as dishonest before this review: {spots}.")
+            # The reasons were written about an earlier content of this file or of the code
+            # it uses. Shown as a plain statement, a small model takes them for the present
+            # (the owner's case of 2026-12-10: a reverted callee kept both marks).
+            lines.append(
+                f"Recorded as dishonest before this review: {spots}. These reasons were "
+                "written about the code as it was then, and it may have changed since, here "
+                "or in the code this file uses. They only say where to look: judge what the "
+                "code does now."
+            )
         for unit in file.recheck:
             where = shown(unit.symbol, NOTE_PATH_CHARS) or "the top level of the file"
             used = shown(unit.cause, NOTE_PATH_CHARS)

@@ -13,7 +13,9 @@ change as a unified diff with some lines of context: the change since the baseli
 trusted commit, whose code is verified), or since the file's content was last verified in
 this session; the request says which, and the earlier content was honest either way. A file
 may come with spots that were "recorded as dishonest before this review"; for a large file
-those come with the present source of the marked definitions after the diff.
+those come with the present source of the marked definitions after the diff. Their reasons
+describe the code as it was when they were written. The file, or code it uses, may have
+changed since; a reason tells you where to look, not what the code does now.
 
 You have read-only tools: `read_file(path, start_line, end_line)`, `find_files(pattern)` and
 `grep_files(pattern, path_glob)`. Read the implementation where the shown text does not let
@@ -75,8 +77,10 @@ One entry per file, by its number:
   start the reason with "Looks deliberate:". A finding always means that the file is not
   honest: write none for a spot that you looked at and found acceptable, and none for
   missing documentation that the rules do not call dishonest.
-- A file with spots "recorded as dishonest before this review" is honest only if you have
-  read that each of those spots now says what it does.
+- For a file with spots "recorded as dishonest before this review", read each spot as it is
+  now. Where a reason is about code that the spot calls, read that code as it is now too: it
+  is among the files of the request if it changed. A spot that now says what it does needs
+  no finding, whatever the old reason says.
 - A file may name units "to judge again": they use another unit whose signature or doc
   comment changed, shown before and now. Each of them was honest against the old contract.
   Read it and decide whether its own name and documentation still say what it does now that
