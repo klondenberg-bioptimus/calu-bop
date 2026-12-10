@@ -379,7 +379,7 @@ from calu.refindex.launch import confined, sandbox_problem, sandbox_remedy
 from calu.refindex.lsp import LspNavigator, kind_index
 from calu.refindex.navigator import NavigatorIndex
 from calu.refindex.search import SearchMemo
-from calu.refindex.servers import ServerKind, find_server, kinds_for
+from calu.refindex.servers import ServerKind, find_server, kinds_for, largest_files
 from calu.reporting import change_message
 from calu.run_state import STEP_TIMES_KEPT as STEP_TIMES_KEPT
 from calu.run_state import PendingHonesty, RunState
@@ -852,6 +852,11 @@ LANGUAGE_SERVERS = 6
 """How many language servers a session keeps running at most, over all checkouts and
 languages (`Session._navigator_for`). Worktrees come and go, and each server holds a
 project in memory."""
+
+WARMED_LANGUAGES = 3
+"""For how many languages of the main checkout a session starts the language server ahead
+of the first review (`Session._warm_servers`): half of `LANGUAGE_SERVERS`, so that the
+servers of worktrees keep their places."""
 
 NAVIGATOR_UNCONFINED = (
     "honesty: the language server for {language}, used for the search of code that uses a "
@@ -1501,6 +1506,9 @@ class Session:
         `LANGUAGE_SERVERS` others were used after it (`_navigator_for`)."""
         self._navigators_warned: set[tuple[Path, str]] = set()
         """The servers, by the same key, that `_warn_unconfined` has spoken about."""
+        self._navigators_warmed: set[tuple[Path, str]] = set()
+        """The servers, by the same key, that `_warm_servers` asked their first questions
+        or is asking them. Emptied when the servers are stopped (`_close_navigator`)."""
         self._sandbox_problem: str | None = None
         """Why no sandbox can be started for a language server ("" if one can); None until
         `_server_for` asked (`calu.refindex.launch.sandbox_problem`)."""
@@ -7252,7 +7260,9 @@ class Session:
         and during a run Claude hears of it at once (`_tell_reporting`). A changed `traces`
         section ends the running trace file and, if tracing is on, starts a new one
         (`_follow_traces`). A changed `statusbar.lines` is sent to the
-        clients at once as `statusbar.update`, while a run is active.
+        clients at once as `statusbar.update`, while a run is active. During a run the
+        language servers are warmed in the background if the new settings ask for it and
+        they were not warmed yet (`_warm_servers`).
 
         The auto-escalation categories follow the stored ones only when the stored ones
         changed. A client may have chosen other categories for this session
@@ -7283,6 +7293,9 @@ class Session:
             # with the next status text. Outside a run nothing is sent: a client that
             # attaches later reads the number from the snapshot.
             self._spawn(self._emit_safely, StatusbarUpdate(**self.statusbar.info().model_dump()))
+        # Honesty may have been switched on, or its way of judging changed: the language
+        # servers are warmed now, if the new settings ask for it and a run is active.
+        self._spawn(self._warm_servers)
         self.rules = settings.rules
         self.policy = ToolPolicy(
             overrides=self.config.tool_routes, default=self.config.default_route
@@ -7760,9 +7773,10 @@ class Session:
 
         Creates a runner and starts it as a task in `tg`. The status bar's schedule for this
         run (`Statusbar.run`) and the watch of the decoy files (`_watch_decoys`) run next to
-        it. Once the runner is ready, the row gets the Claude session id (with `session_id`:
-        before the first turn). A fork records its origin and stores the turns it keeps under
-        its own row (`_restore_context`).
+        it, and so does the warm-up of the language servers (`_warm_servers`, with
+        `honesty.warm_language_servers`). Once the runner is ready, the row gets the Claude
+        session id (with `session_id`: before the first turn). A fork records its origin and
+        stores the turns it keeps under its own row (`_restore_context`).
 
         A start that is rejected because a session runs writes nothing. A start whose runner
         fails or is not ready in time leaves its `sessions` row, which `_run` ends as "failed"
@@ -7883,6 +7897,7 @@ class Session:
         with debuglog.use(self._debug):
             tg.start_soon(self._run, runner, resume_id, fork, chosen)
         tg.start_soon(self.statusbar.run, self._run_state.run_done)
+        self._spawn(self._warm_servers)
         if self.decoys is not None:
             tg.start_soon(self._watch_decoys, self._run_state.run_done)
 
@@ -12417,6 +12432,53 @@ class Session:
         for index in self._navigators.values():
             index.close()
         self._navigators.clear()
+        self._navigators_warmed.clear()
+
+    async def _warm_servers(self) -> None:
+        """Start the language servers of the main checkout and ask their first questions.
+
+        A language server reads the project with its first questions, which takes seconds.
+        This asks them in the background, so that the first honesty review does not wait
+        (`NavigatorIndex.warm`). It does nothing unless `honesty.warm_language_servers` is
+        on and changed files are judged unit by unit (`_judges_units`). It also does
+        nothing once a server of the main checkout was warmed or is being warmed, until the
+        servers are stopped (`_close_navigator`). The language servers of other worktrees
+        start with their first review.
+
+        Side effects: lists the main checkout's files with git, in a worker thread
+        (`calu.refindex.servers.largest_files`). It takes the `WARMED_LANGUAGES` languages
+        with the most files. For each of them that has a server to start (`_navigator_for`)
+        and was not warmed in this session, it starts the server and asks it about the
+        language's largest file, then says once if the server runs without a sandbox
+        (`_warn_unconfined`). Writes one line per language to the debug log at level INFO,
+        with the duration. Never raises: a failure is logged.
+        """
+        cfg = self.config.honesty
+        if not cfg.warm_language_servers or not self._judges_units():
+            return
+        try:
+            root = self.checkouts.main.root
+            if any(key[0] == root for key in self._navigators_warmed):
+                return  # done or under way; a reload of the settings does not list again
+            files = await anyio.to_thread.run_sync(largest_files, root)
+            for language, path in list(files.items())[:WARMED_LANGUAGES]:
+                key = (root, language)
+                if key in self._navigators_warmed:
+                    continue
+                index = self._navigator_for(str(root / path), keep=True)
+                if index is None:
+                    continue
+                self._navigators_warmed.add(key)
+                started = time.monotonic()
+                warmed = await index.warm(path)
+                self._debug.info(
+                    f"honesty: language server for {language} "
+                    + (f"warmed with {path}" if warmed else f"could not be warmed with {path}"),
+                    time.monotonic() - started,
+                )
+                await self._warn_unconfined()
+        except Exception:
+            log.exception("warming the language servers failed")
 
     async def _judge_dependents(
         self,

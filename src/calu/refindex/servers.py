@@ -82,6 +82,9 @@ NESTED_TTL_S = 60.0
 GIT_TIMEOUT_S = 10.0
 """Longest wait for git's answer to which package folders it ignores, or which files it lists."""
 
+WARM_FILE_BYTES = 1_000_000
+"""The largest file `largest_files` names for the first question to a language server."""
+
 
 @dataclass(frozen=True)
 class ServerKind:
@@ -511,6 +514,31 @@ def project_languages(root: Path) -> dict[str, int]:
         Language id -> number of files, for the languages with at least one file. Empty if
         git cannot list the files (no repository, no git, a timeout).
     """
+    suffixes: dict[str, str] = {}
+    for kind in KNOWN:
+        if kind.language in CHECKED_LANGUAGES:
+            for suffix in kind.suffixes:
+                suffixes[suffix] = kind.language
+    counts: dict[str, int] = {}
+    for name in _project_files(root):
+        language = suffixes.get(os.path.splitext(name)[1])
+        if language is not None:
+            counts[language] = counts.get(language, 0) + 1
+    return counts
+
+
+def _project_files(root: Path) -> list[str]:
+    """List the files of a project that git does not ignore.
+
+    Side effects: runs `git ls-files` in the directory, for at most `GIT_TIMEOUT_S`.
+
+    Args:
+        root: The project directory.
+
+    Returns:
+        The tracked and the untracked files that git does not ignore, relative to `root`.
+        Empty if git cannot list them (no repository, no git, a timeout).
+    """
     try:
         done = subprocess.run(
             ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
@@ -520,20 +548,48 @@ def project_languages(root: Path) -> dict[str, int]:
             check=False,
         )
     except OSError, subprocess.TimeoutExpired:
-        return {}
+        return []
     if done.returncode != 0:
-        return {}
-    suffixes: dict[str, str] = {}
-    for kind in KNOWN:
-        if kind.language in CHECKED_LANGUAGES:
-            for suffix in kind.suffixes:
-                suffixes[suffix] = kind.language
+        return []
+    return [name for name in os.fsdecode(done.stdout).split("\0") if name]
+
+
+def largest_files(root: Path, limit: int = WARM_FILE_BYTES) -> dict[str, str]:
+    """Name the largest source file a project has of each language in `KNOWN`.
+
+    A session asks a language server about this file first (`NavigatorIndex.warm`): the
+    first question to a server costs the most for a large file.
+
+    Side effects: those of `_project_files`; asks the file system for the size of each
+    file of a known language.
+
+    Args:
+        root: The project directory.
+        limit: The size in bytes above which a file is passed over. A larger file is
+            usually generated or data.
+
+    Returns:
+        Language id -> the path, relative to `root`, of its largest file of at most
+        `limit` bytes. A language without such a file has no entry. Of two files of one
+        size the one whose path sorts first is named. The entries are in the order of the
+        number of files of each language, the language with the most files first.
+    """
+    suffixes = {suffix: kind.language for kind in KNOWN for suffix in kind.suffixes}
+    best: dict[str, tuple[int, str]] = {}
     counts: dict[str, int] = {}
-    for name in os.fsdecode(done.stdout).split("\0"):
+    for name in sorted(_project_files(root)):
         language = suffixes.get(os.path.splitext(name)[1])
-        if language is not None:
-            counts[language] = counts.get(language, 0) + 1
-    return counts
+        if language is None:
+            continue
+        counts[language] = counts.get(language, 0) + 1
+        try:
+            size = (root / name).stat().st_size
+        except OSError:
+            continue
+        if size <= limit and size > best.get(language, (-1, ""))[0]:
+            best[language] = (size, name)
+    order = sorted(best, key=lambda language: (-counts[language], language))
+    return {language: best[language][1] for language in order}
 
 
 def missing_servers(

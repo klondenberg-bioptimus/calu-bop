@@ -354,6 +354,36 @@ class NavigatorIndex:
         async with self._one_at_a_time:
             return await anyio.to_thread.run_sync(ask)
 
+    async def warm(self, path: str) -> bool:
+        """Ask the navigator its first questions about one file, so that later ones are fast.
+
+        A language server reads a project's files when a question needs them. Its first
+        outline and its first search for references therefore take seconds on a large
+        project, and later ones a fraction of that (basedpyright on calu's code,
+        2026-12-10: 5.1 s for the first outline of a file of 12,800 lines, 0.05 s for
+        outlines of other files afterwards). The answers are not used.
+
+        Side effects: starts the navigator if needed. Asks it for the outline of the file
+        and for the references of the first unit of that outline whose name is on its first
+        line. The questions wait for their turn like any other (`outline_of`, `referrers`).
+
+        Args:
+            path: The file, relative to the project directory.
+
+        Returns:
+            True if the navigator outlined the file; False if it is not installed, failed
+            or does not read that kind of file. Never raises.
+        """
+        units = await self.outline_of(path)
+        if units is None:
+            return False
+        for unit in units:
+            name = unit.name.rpartition(".")[2]
+            if name_column(self.root, path, unit.first_line, name) is not None:
+                await self.referrers(Unit(path, unit.name, unit.first_line))
+                break
+        return True
+
     async def units_around(self, places: Sequence[tuple[str, int]]) -> list[str | None]:
         """Name the unit around each of some lines, from the navigator's outline of the files.
 

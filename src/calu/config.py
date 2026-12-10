@@ -1027,6 +1027,15 @@ class HonestyConfig(ConfigModel):
     sandbox. The edit checker's default instructions escalate an edit that looks designed
     to break a language server. Off: such a server is passed over, and only one on the path
     is used."""
+    warm_language_servers: bool = True
+    """Start the project's language servers when a session starts, with `judging` set to
+    `units`.
+
+    A language server reads the project with its first questions, which takes seconds on a
+    large project. calu then asks these questions in the background, about the largest
+    source file of each language, so that the first honesty review does not wait for them.
+    Each server uses memory and processor time from then on, also in a session that changes
+    no code. Off: a server starts with the first review that needs it."""
     dependents_timeout_s: float = Field(default=120.0, gt=0)
     """Seconds the search for code that uses a changed unit may take.
 

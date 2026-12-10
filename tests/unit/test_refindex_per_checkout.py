@@ -38,6 +38,7 @@ from calu.refindex.servers import (
     find_server,
     forget_nested,
     kinds_for,
+    largest_files,
     missing_servers,
     nested_tool_folders,
     project_languages,
@@ -269,6 +270,52 @@ async def test_a_session_keeps_one_language_server_per_checkout_and_bounds_them(
     for index in (main, inner, rust, again):
         assert isinstance(index.navigator, LspNavigator)
         assert index.navigator.launched is None  # no process was started
+
+
+@pytest.mark.anyio
+async def test_a_session_warms_the_language_server_of_the_main_checkout_once(
+    repo: Path, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    """With `honesty.judging` "units", `_warm_servers` starts the language server of the
+    main checkout's language and asks it about the largest file, ahead of any review. A
+    second call asks nothing. With `honesty.warm_language_servers` off, or with
+    `honesty.judging` "edits", no server is started. The server is the scripted one, a
+    child process of the test, and is stopped at the end."""
+    span = {"start": {"line": 3, "character": 0}, "end": {"line": 4, "character": 0}}
+    plan = tmp_path_factory.mktemp("plan") / "script.json"
+    plan.write_text(
+        json.dumps(
+            {
+                "ready": True,
+                "outline": {"src/parser.py": [{"name": "fields", "kind": 12, "range": span}]},
+            }
+        ),
+        "utf-8",
+    )
+    servers = {".py": [sys.executable, str(SERVER), str(plan)]}
+    for off in ({"warm_language_servers": False}, {"judging": "edits"}):
+        quiet, _rec, _store = await session_on(
+            repo, [], **{"judging": "units", "language_servers": servers, **off}
+        )
+        quiet.checkouts.refresh()
+        await quiet._warm_servers()
+        assert not quiet._navigators and not quiet._navigators_warmed
+
+    session, _rec, _store = await session_on(repo, [], judging="units", language_servers=servers)
+    session.checkouts.refresh()
+    try:
+        await session._warm_servers()
+        key = (repo.resolve(), "python")
+        assert session._navigators_warmed == {key}
+        navigator = session._navigators[key].navigator
+        assert isinstance(navigator, LspNavigator)
+        client = navigator._client
+        assert client is not None and not client.ended
+        await session._warm_servers()
+        assert navigator._client is client
+    finally:
+        session._close_navigator()
+    assert not session._navigators_warmed
 
 
 # ---------------------------------------------------------------- finding a server
@@ -837,6 +884,23 @@ def languages_repo(root: Path) -> None:
     for name in ("web/a.ts", "web/b.tsx", "web/c.js", "tool.py", "main.go", "README.md"):
         (root / name).parent.mkdir(parents=True, exist_ok=True)
         (root / name).write_text("", encoding="utf-8")
+
+
+def test_the_largest_file_of_each_language_is_named_for_the_warm_up(tmp_path: Path) -> None:
+    """`largest_files` names, per language with a known server, the largest file that git
+    does not ignore, the language with the most files first. A file above the limit is
+    passed over, and so is an ignored one. Creates a git repository in `tmp_path`."""
+    languages_repo(tmp_path)
+    (tmp_path / "web/b.tsx").write_text("x" * 50, encoding="utf-8")
+    (tmp_path / "web/c.js").write_text("x" * 900, encoding="utf-8")
+    (tmp_path / "tool.py").write_text("x" * 10, encoding="utf-8")
+    (tmp_path / "big.py").write_text("x" * 30, encoding="utf-8")
+    (tmp_path / "ignored.py").write_text("x" * 40, encoding="utf-8")
+    (tmp_path / ".gitignore").write_text("ignored.py\n", encoding="utf-8")
+    expected = {"typescript": "web/b.tsx", "python": "big.py", "go": "main.go"}
+    assert largest_files(tmp_path, limit=100) == expected
+    assert list(largest_files(tmp_path, limit=100)) == ["typescript", "python", "go"]
+    assert largest_files(tmp_path / "missing") == {}
 
 
 def test_doctor_names_each_language_without_a_server(
