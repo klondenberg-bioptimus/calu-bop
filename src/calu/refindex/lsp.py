@@ -182,6 +182,20 @@ class LspClient:
             raise LspError(f"{self.command[0]} could not be started ({exc}).") from exc
         threading.Thread(target=self._read, daemon=True).start()
 
+    @property
+    def ended(self) -> bool:
+        """Say whether the server can no longer answer.
+
+        Returns:
+            True if the server's output ended or could not be read, or its process has
+            exited. False before `start` and after `close`, when there is no process.
+        """
+        process = self._process
+        if process is None:
+            return False
+        with self._changed:
+            return self._ended or process.poll() is not None
+
     def close(self) -> None:
         """End the server process: `shutdown`, `exit`, then kill it if it is still there.
 
@@ -585,10 +599,13 @@ class LspNavigator:
         A server that is not ready then keeps running. Later calls do not wait for it again.
         Once it was seen ready, a call waits again while the server reports new work. A
         server without a rule is not waited for. Also waits until `SETTLE_S` after the last
-        `changed`. Inside a sandbox the `initialize` request names no process, so the server
-        does not end when calu's process ends. The current debug log (`calu.debuglog`) gets
-        the start of the process at level INFO. At level DEBUG it gets the wait for the
-        server's readiness with its duration, and the settling time.
+        `changed`. A server that ended by itself since the last call (`LspClient.ended`) is
+        closed and started again. Inside a sandbox, and when the server runs as another user
+        than calu's process, the `initialize` request names no process (`_watched_pid`), so
+        the server does not end when calu's process ends. The current debug log
+        (`calu.debuglog`) gets the start of the process at level INFO, and a warning when
+        the server had ended. At level DEBUG it gets the wait for the server's readiness
+        with its duration, and the settling time.
 
         Raises:
             LspError: If the server is not installed, cannot be started, does not answer
@@ -598,6 +615,9 @@ class LspNavigator:
             raise LspError(f"The language server {self.command[0]} was stopped for good.")
         dlog = debuglog.current()
         name = f"language server {self.command[0]} in {self.root}"
+        if self._client is not None and self._client.ended:
+            dlog.warning(f"{name}: it ended by itself and is started again")
+            self.close()
         if self._client is None:
             if shutil.which(self.command[0]) is None:
                 raise LspError(f"The language server {self.command[0]} is not installed.")
@@ -872,23 +892,39 @@ class LspNavigator:
         self._retired = True
         self.close()
 
+    def _watched_pid(self) -> int | None:
+        """Return the process the server is told to watch, if it can watch calu's.
+
+        A server ends when the process its client names is gone. It finds that out by
+        sending signal 0 to the process, and takes every error for "gone".
+
+        Returns:
+            calu's process id. None in two cases, in which the server would end although
+            calu runs. Inside a sandbox with its own process namespace the server cannot
+            see calu's process. A server that was started as another user than calu's
+            process (`Launch.options` names a `user` that is not calu's) may not signal
+            it: basedpyright ended within 6 s under `calu serve --user` (measured
+            2026-12-10). Such a server ends when its input closes.
+        """
+        launched = self.launched
+        if launched is not None:
+            if launched.sandboxed or launched.options.get("user") not in (None, os.getuid()):
+                return None
+        return os.getpid()
+
     def _initialize(self) -> dict[str, Any]:
         """Build the parameters of the `initialize` request.
 
         Returns:
-            The process id (none inside a sandbox), the project directory and `init_options`
-            if there are any. The client's capabilities name the requests the navigator uses.
-            They also ask for work-done progress and for rust-analyzer's status notification,
-            which `ready` reads.
+            The process id for the server to watch (`_watched_pid`), the project directory
+            and `init_options` if there are any. The client's capabilities name the requests
+            the navigator uses. They also ask for work-done progress and for rust-analyzer's
+            status notification, which `ready` reads.
         """
         options = {"initializationOptions": dict(self.init_options)} if self.init_options else {}
         return {
             **options,
-            # A server watches this process and ends when it is gone. Inside a sandbox with
-            # its own process namespace it cannot see calu's process, so none is named.
-            "processId": (
-                None if self.launched is not None and self.launched.sandboxed else os.getpid()
-            ),
+            "processId": self._watched_pid(),
             "rootUri": self.root.as_uri(),
             "workspaceFolders": [{"uri": self.root.as_uri(), "name": self.root.name}],
             "capabilities": {

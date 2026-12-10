@@ -1,5 +1,6 @@
 """How calu starts a language server (`calu.refindex.launch`)."""
 
+import os
 import shutil
 import socket
 import subprocess
@@ -175,6 +176,19 @@ def test_a_sandboxed_server_is_not_told_a_process_to_watch(tmp_path: Path) -> No
     assert isinstance(navigator._initialize()["processId"], int)
     navigator.launched = Launch(("bwrap", "--", "server"), sandboxed=True)
     assert navigator._initialize()["processId"] is None
+
+
+def test_a_server_of_another_user_is_not_told_a_process_to_watch(tmp_path: Path) -> None:
+    """A language server finds out whether its client's process is gone by sending it signal
+    0, and ends on any error. A server that runs as another user than calu's process may not
+    signal it, so the navigator names no process then (basedpyright ended within 6 s under
+    `calu serve --user`, 2026-12-10). A server started as calu's own user is told calu's
+    process. No process is started."""
+    navigator = LspNavigator(tmp_path)
+    navigator.launched = Launch(("server",), {"user": os.getuid() + 1, "env": {}})
+    assert navigator._initialize()["processId"] is None
+    navigator.launched = Launch(("server",), {"user": os.getuid(), "env": {}})
+    assert navigator._initialize()["processId"] == os.getpid()
 
 
 def test_a_server_from_the_projects_tools_gets_that_directory_first_on_its_path(
