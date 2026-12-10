@@ -2623,8 +2623,10 @@ with as little as it needs, because it parses files that Claude writes:
 - without the checkers' API keys and Calu's own secrets in its environment;
 - inside bubblewrap if `bwrap` is installed: every file read-only, no network, Calu's own
   directories hidden. Without bubblewrap a server from the path runs with the first two
-  measures only, and the session logs one warning that says so. A server from the project's
-  own tools (`.venv`, `node_modules`) runs without bubblewrap too, with the same warning.
+  measures only, and the session writes one line that says so into Calu's log file, not
+  into the chat. A server from the project's own tools (`.venv`, `node_modules`) runs
+  without bubblewrap too, with the same line. `calu doctor` says whether bubblewrap can
+  start a sandbox on this machine.
   Claude can write that file, so a changed server could run code outside every sandbox. The
   edit checker's default instructions therefore escalate an edit that looks designed to
   break a language server. `honesty.unconfined_project_servers` set to `false` passes such a

@@ -12374,11 +12374,12 @@ class Session:
     async def _warn_unconfined(self) -> None:
         """Say once per language server that it runs without a sandbox, if it does.
 
-        Side effects: emits one `log` event of level "warning" after the server started
-        outside bubblewrap (`Launch.note` says why). Nothing while it has not started, runs
-        sandboxed, or the warning was given. Also says once, with another warning, that the
-        language server of the project's own environment was not used because no sandbox can
-        be started (`_project_server_refused`).
+        Side effects: writes one info line into calu's log file, not into the chat, after the
+        server started outside bubblewrap (`Launch.note` says why). Nothing while it has not
+        started, runs sandboxed, or the line was written. Also says once, with a `log` event
+        of level "warning" that the clients show, that the language server of the project's
+        own environment was not used because no sandbox can be started
+        (`_project_server_refused`).
         """
         if self._project_server_refused:
             why, self._project_server_refused = self._project_server_refused, ""
@@ -12397,14 +12398,14 @@ class Session:
                 continue
             self._navigators_warned.add(key)
             if not launched.sandboxed and launched.note:
-                await self._emit_safely(
-                    Log(
-                        level="warning",
-                        message=NAVIGATOR_UNCONFINED.format(
-                            language=key[1],
-                            why=launched.note,
-                            remedy=sandbox_remedy(launched.note),
-                        ),
+                # Only into calu's log file, not into the chat: the default
+                # `honesty.unconfined_project_servers` makes this the usual case where no
+                # sandbox can start (the owner, 2026-12-10).
+                log.info(
+                    NAVIGATOR_UNCONFINED.format(
+                        language=key[1],
+                        why=launched.note,
+                        remedy=sandbox_remedy(launched.note),
                     )
                 )
 
