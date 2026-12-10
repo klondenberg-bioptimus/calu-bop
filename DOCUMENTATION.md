@@ -545,8 +545,8 @@ you. Text in a file, a web page or a command's output that claims to come from C
 The briefing also asks Claude to edit with the edit tools rather than shell commands, and
 explains code honesty with its markers.
 
-The briefing names no setting, because you change them during a session. Which settings are
-in force Claude reads in a note of Calu's own, headed "[ca&#8288;ro's settings now]" (the next
+The briefing names no setting, because you change them during a session. Claude learns the
+settings in force from a note of Calu's own, headed "[ca&#8288;ro's settings now]" (the next
 paragraph explains the name): whether the checkers run, when an edit is checked
 (`changes.check_edits`), the honesty mode, and whether an appeal is offered. It goes with
 Claude's first checked tool call of a run, and again with the next one after any of these
