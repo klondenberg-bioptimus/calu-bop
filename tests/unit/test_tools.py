@@ -463,3 +463,32 @@ def test_the_base_of_a_glob_is_its_fixed_directory_part():
     assert _glob_base("**/*.py") == ()
     assert _glob_base("*.py") == ()
     assert _glob_base("../x/*.py") == () and _glob_base("a//b") == ()
+
+
+async def test_a_tool_call_is_written_to_the_debug_log_at_level_debug(tmp_path: Path):
+    """A tool that a checker model calls writes one line to the current debug log at level
+    DEBUG: the caller named in `TOOL_USER`, the tool, its arguments and the length of its
+    answer, and not the file's text. At level INFO it writes nothing.
+
+    The test writes a small project and two log files below the test's directory and runs
+    `read_file` through a scripted model."""
+    from calu import debuglog
+    from calu.checkers.tools import TOOL_USER
+
+    (tmp_path / "project-root").mkdir()
+    (tmp_path / "logs").mkdir()
+    root = project(tmp_path / "project-root")
+    for level, name in (("DEBUG", "logs/debug.log"), ("INFO", "logs/info.log")):
+        log = debuglog.open_log(level, str(tmp_path / name), "demo")
+        with debuglog.use(log):
+            TOOL_USER.set("task src/app.py main")
+            answer = await call_tool(root, "read_file", {"path": "src/app.py", "end_line": 2})
+        assert "def hello(name):" in answer
+    written = (tmp_path / "logs" / "debug.log").read_text("utf-8")
+    (line,) = [row for row in written.splitlines() if "checker tool" in row]
+    assert "checker tool of task src/app.py main: read_file(" in line
+    assert "path='src/app.py'" in line and "end_line=2" in line
+    assert f"{len(answer)} characters (took " in line
+    assert "def hello" not in written
+    quiet = tmp_path / "logs" / "info.log"
+    assert not quiet.exists() or "checker tool" not in quiet.read_text("utf-8")

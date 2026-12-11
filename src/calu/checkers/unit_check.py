@@ -46,7 +46,7 @@ from pydantic_ai.models import Model
 from calu import debuglog
 from calu.checkers.honesty_review import BATCH_BYTES, ReviewOutcome, batch_prompt, batches
 from calu.checkers.rules import Rules
-from calu.checkers.tools import CodeTools
+from calu.checkers.tools import TOOL_USER, CodeTools
 from calu.honesty import NOTE_PATH_CHARS, FileReview, Finding, ReviewFile, shown
 from calu.markdown import fence
 from calu.models import MAX_ANSWER_TOKENS, cache_settings, run_bounded
@@ -530,6 +530,8 @@ class UnitReviewer:
             Side effects: writes to the current debug log. At level DEBUG it writes how long
             the task waited for a free slot. At level INFO it writes when the model call
             started and when it answered, with the tokens; the duration follows at DEBUG.
+            It names the task as the caller of the read tools for this task's lines about
+            tool calls (`calu.checkers.tools.TOOL_USER`).
 
             Args:
                 shared: The batch's shared text.
@@ -540,6 +542,7 @@ class UnitReviewer:
             dlog = debuglog.current()
             kind = "contract question" if task.question is not None else "task"
             name = f"{task.file.path}" + (f" {task.symbol}" if task.symbol else " (file)")
+            TOOL_USER.set(f"{kind} {name}")
             queued = time.monotonic()
             async with limiter:
                 dlog.debug(
