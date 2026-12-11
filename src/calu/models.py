@@ -99,7 +99,7 @@ async def run_bounded[T](
     model_settings: ModelSettings,
     max_tokens: int = MAX_ANSWER_TOKENS,
 ) -> AgentRunResult[T]:
-    """Run `agent`; run it once more if its answer runs too long, then give up.
+    """Run `agent`; run it once more if it goes over a limit or its answer is cut off.
 
     Each answer is capped at `max_tokens` (model setting `max_tokens`), so a runaway answer
     stops at the provider. Two kinds of failure are retried once with a fresh run, and the
@@ -137,7 +137,7 @@ async def run_bounded[T](
     try:
         return await _run_logged(agent, prompt, model, usage_limits, settings)
     except UsageLimitExceeded as exc:
-        log.warning("%s: answer too long, asking once more (%s)", agent.name, exc)
+        log.warning("%s: the run went over a usage limit, asking once more (%s)", agent.name, exc)
     except UnexpectedModelBehavior as exc:
         if not cut_off(exc):
             raise
