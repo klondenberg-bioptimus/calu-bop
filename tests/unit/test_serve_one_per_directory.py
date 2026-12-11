@@ -21,7 +21,7 @@ from calu.config import Config, ServeConfig
 from calu.protocol.messages import Log
 from calu.run import both
 from calu.serve import Occupant, ServeOptions, Server
-from calu.session import Session
+from calu.session import Session, lifecycle
 from calu.session_requests import SessionRequest
 from calu.store import MemorySessionStore
 from calu.testing import fake_models
@@ -458,21 +458,22 @@ async def test_a_session_whose_claude_code_ended_does_not_resume_over_a_new_sess
     async with anyio.create_task_group() as tg:
         first = await hosting.host(tg, project)
         old = hosting.sessions[first]
-        resume = old._resume_after_end
+        resume = lifecycle._resume_after_end  # pyright: ignore[reportPrivateUsage]
         pending, release, decided = anyio.Event(), anyio.Event(), anyio.Event()
 
         async def held(*args: Any) -> None:
             """Run the session's automatic resume once `release` is set.
 
             Args:
-                *args: The arguments of `Session._resume_after_end`.
+                *args: The arguments of `calu.session.lifecycle._resume_after_end`, the
+                    session first.
             """
             pending.set()
             await release.wait()
             await resume(*args)
             decided.set()
 
-        monkeypatch.setattr(old, "_resume_after_end", held)
+        monkeypatch.setattr(lifecycle, "_resume_after_end", held)
         assert old.runner is not None
         await old.runner.stop()  # the runner ends without `Session.stop`
         with anyio.fail_after(10):

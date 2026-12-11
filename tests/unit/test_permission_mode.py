@@ -20,7 +20,7 @@ from calu.protocol.messages import (
     PermissionModeChanged,
     TurnResult,
 )
-from calu.session import SessionError
+from calu.session import SessionError, events
 from tests.unit.helpers import make_session
 
 pytestmark = pytest.mark.anyio
@@ -88,8 +88,9 @@ async def test_the_log_line_of_a_switch_between_turns_leaves_the_session_idle(
         await session.start(tg)
         assert session.snapshot().state == "idle"
         await session.set_permission_mode("default", client="tui")
-        await session._on_runner_event(  # pyright: ignore[reportPrivateUsage]
-            Log(level="info", message='Claude Code runs in the permission mode "default"')
+        await events._on_runner_event(
+            session,  # pyright: ignore[reportPrivateUsage]
+            Log(level="info", message='Claude Code runs in the permission mode "default"'),
         )
         assert session.snapshot().state == "idle"
         await session.stop()

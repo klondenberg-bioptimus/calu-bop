@@ -901,8 +901,8 @@ async def test_the_history_of_a_fork_reads_its_origin_up_to_the_fork_point(db_ur
 
 
 async def test_the_highest_turn_of_a_conversation_spans_its_runs(db_url: str) -> None:
-    """A resume numbers its next turn after this (`Session._restore_context`): the highest
-    number over every run of the conversation, folded turns included."""
+    """A resume numbers its next turn after this (`calu.session.lifecycle._restore_context`):
+    the highest number over every run of the conversation, folded turns included."""
     store, conn = await session_store(db_url)
     try:
         await store.start(IDENTITY)

@@ -10,10 +10,10 @@ from pathlib import Path
 import anyio
 import pytest
 
-import calu.session as session_module
 from calu.claude.runner import GateResult, Verdict
 from calu.protocol.messages import Log, StepHeld
-from calu.session import PAUSE_HOOK_MARGIN_S
+from calu.session import tool_gate
+from calu.session.tool_gate import PAUSE_HOOK_MARGIN_S
 from calu.spectator import HOLD_REASON
 from tests.unit.helpers import make_session
 from tests.unit.test_gate import bash, wait_until
@@ -73,8 +73,8 @@ async def test_a_held_call_goes_on_before_the_hook_times_out(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
     """The wait runs inside the PreToolUse hook: it never outlasts the hook's time."""
-    hook = session_module.LOCK_HOOK_MARGIN_S + PAUSE_HOOK_MARGIN_S + 0.5
-    monkeypatch.setattr(session_module, "HOOK_TIMEOUT_S", hook)
+    hook = tool_gate.LOCK_HOOK_MARGIN_S + PAUSE_HOOK_MARGIN_S + 0.5
+    monkeypatch.setattr(tool_gate, "HOOK_TIMEOUT_S", hook)
     session, _rec, _store = make_session(tmp_path, [])
     async with anyio.create_task_group() as tg:
         await session.start(tg)

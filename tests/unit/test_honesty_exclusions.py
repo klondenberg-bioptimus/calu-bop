@@ -17,6 +17,7 @@ from calu.config import DEFAULT_EXCLUDED_EXTENSIONS, HonestyConfig
 from calu.decoys import PROJECT_DECOY
 from calu.honesty import Baseline, ExcludedFiles, HonestyState, IgnoredFiles, resolve_commit
 from calu.protocol.messages import ChatSendParams, EscalationRequest, TurnResult
+from calu.session import configuration
 from calu.testing import DISHONEST_MARKER, fake_reviewer
 from tests.unit.helpers import make_session
 from tests.unit.test_honesty_session import (
@@ -575,5 +576,5 @@ async def test_the_checkers_read_the_other_checkouts_while_honesty_is_off(repo: 
     assert (command.checkout, command.other_checkouts) == ("`.` (main checkout)", wta)
     assert f"Other checkouts: {wta}" in render_step(command, repo).splitlines()
     assert (edit.checkout, edit.other_checkouts) == (wta, "`.` (main checkout)")
-    assert "# Other checkouts" in session._prompt("command", "command")
-    assert "# Unverified code" not in session._prompt("command", "command")
+    assert "# Other checkouts" in configuration._prompt(session, "command", "command")
+    assert "# Unverified code" not in configuration._prompt(session, "command", "command")

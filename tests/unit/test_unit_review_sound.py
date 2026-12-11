@@ -21,10 +21,10 @@ import anyio
 import pytest
 from pydantic_ai.models import Model
 
-import calu.session
 from calu.checkers import Decision
 from calu.protocol.messages import ChatSendParams, TurnResult
 from calu.session import Session
+from calu.session import dependents as session_dependents
 from calu.testing import (
     ContractJudge,
     Judge,
@@ -180,7 +180,7 @@ async def unit_session(
             that mode asks no model which contracts changed.
         review_batch_files: `honesty.review_batch_files`, how many files one batch holds.
         turns: How many turns the script has. A turn that calu starts itself to tell Claude
-            of a new mark (`Session._tell_late`) takes one of them.
+            of a new mark (`calu.session.found_changes._tell_late`) takes one of them.
 
     Returns:
         The session, whose script has `turns` turns that each run `make test`, and its
@@ -355,8 +355,9 @@ async def test_a_mark_closed_by_a_person_still_has_the_contract_followed(repo: P
 
         turn 1   Claude's first command passes
         save     the background review marks print_it falsely
-        turn 2   calu's own turn tells Claude of the mark (`Session._tell_late`); its
-                 command is refused for the open mark
+        turn 2   calu's own turn tells Claude of the mark
+                 (`calu.session.found_changes._tell_late`); its command is refused for the
+                 open mark
         click    the person closes the mark
         turn 3   Claude's next command: the gate's review judges main, which is marked
 
@@ -409,7 +410,7 @@ async def test_the_users_are_recorded_before_the_verdict_is(
     Before, the verdict was applied first, and a command sent during the lookup passed."""
     session, rec = await unit_session(repo, PRINTER)
     unreviewed_at_lookup: list[tuple[str, ...]] = []
-    lookup = session._judge_dependents
+    lookup = session_dependents._judge_dependents  # pyright: ignore[reportPrivateUsage]
 
     async def watched(*args: object, **more: object) -> bool:
         """Note the unreviewed files, then look up as the session does.
@@ -424,7 +425,7 @@ async def test_the_users_are_recorded_before_the_verdict_is(
         unreviewed_at_lookup.append(session.honesty.unreviewed().paths)
         return await lookup(*args, **more)  # type: ignore[arg-type]
 
-    monkeypatch.setattr(session, "_judge_dependents", watched)
+    monkeypatch.setattr(session_dependents, "_judge_dependents", watched)
     async with anyio.create_task_group() as tg:
         await session.start(tg)
         await first_command(session, rec)
@@ -442,7 +443,7 @@ async def test_a_failed_lookup_keeps_the_file_unreviewed_and_is_repeated(
     The file's verdict is kept back, so it stays unreviewed. The next review asks the
     contract question again, the lookup works, and main is judged."""
     session, rec = await unit_session(repo, PRINTER)
-    real = calu.session.find_dependents
+    real = session_dependents.find_dependents
     failing = [True]
 
     async def find(*args: object, **more: object) -> object:
@@ -462,7 +463,7 @@ async def test_a_failed_lookup_keeps_the_file_unreviewed_and_is_repeated(
             raise RuntimeError("no search today")
         return await real(*args, **more)  # type: ignore[arg-type]
 
-    monkeypatch.setattr(calu.session, "find_dependents", find)
+    monkeypatch.setattr(session_dependents, "find_dependents", find)
     async with anyio.create_task_group() as tg:
         await session.start(tg)
         await first_command(session, rec)
@@ -506,13 +507,18 @@ def with_outline(session: Session, monkeypatch: pytest.MonkeyPatch) -> PythonOut
 
     Args:
         session: The session.
-        monkeypatch: Replaces `Session._navigator_for` for the test.
+        monkeypatch: Replaces `calu.session.dependents._navigator_for` for the test, for
+            every session.
 
     Returns:
         The stand-in.
     """
     index = PythonOutline()
-    monkeypatch.setattr(session, "_navigator_for", lambda path, keep=False: index if keep else None)
+    monkeypatch.setattr(
+        session_dependents,
+        "_navigator_for",
+        lambda _session, path, keep=False: index if keep else None,
+    )
     return index
 
 

@@ -72,8 +72,8 @@ class PendingHonesty:
     """The checkout a `clean_commit` runs in (D251); None for the session directory."""
     marks_root: Path | None = None
     """The root of the checkout where the call's checkers had their read tools
-    (`Session._step_root`); None for the session directory. A path in `marks` is read from
-    there (`calu.honesty.mark_place`)."""
+    (`calu.session.honesty_states._step_root`); None for the session directory. A path in
+    `marks` is read from there (`calu.honesty.mark_place`)."""
     contracts: list[ContractChange] = field(default_factory=list[ContractChange])
     """For an edit with `honesty.dependents` on: the definitions whose signature or doc
     comment the edit changes (`calu.dependents.contract_changes`). After the edit succeeded,
@@ -135,12 +135,12 @@ class PerCall:
     it was applied or discarded."""
     write_scope: tuple[Path, ...] | None = None
     """The roots of the checkouts the call may write to, set when its check began
-    (`Session._enter_scope`). None for a call that writes nothing, such as a read-only tool,
-    and once `Session._apply_honesty` took it."""
+    (`calu.session.tool_gate._enter_scope`). None for a call that writes nothing, such as a
+    read-only tool, and once `calu.session.honesty_gate._apply_honesty` took it."""
     written: tuple[str, ...] | None = None
     """The paths the call's measured write set names (`WriteSets.measure`), relative to the
     workspace; () for a command that wrote nothing. None when no write set was measured, and
-    once `Session._apply_honesty` took it."""
+    once `calu.session.honesty_gate._apply_honesty` took it."""
 
     def is_empty(self) -> bool:
         """Say whether the record holds nothing any more.
@@ -204,8 +204,9 @@ class RunState:
     written: dict[str, int] = field(default_factory=dict[str, int])
     """The messages of `queue` that were written to Claude Code, by their id, each with the
     value of `turns_ended` when it was written. An entry leaves with its message when Claude
-    takes it in (`Session._take_from_queue`). A message whose replay was not seen while a
-    whole turn after its own ended is dropped from the queue (`Session._drop_unseen`)."""
+    takes it in (`calu.session.requests._take_from_queue`). A message whose replay was not
+    seen while a whole turn after its own ended is dropped from the queue
+    (`calu.session.requests._drop_unseen`)."""
 
     # `following` carries `queue`, `held`, `send_now` and `clock_alarm` into the next run.
     # `store_failures` and `stopping` below them start from their defaults in each run.
@@ -220,8 +221,8 @@ class RunState:
     send_now: set[str] = field(default_factory=set[str])
     """The ids of the held messages the user chose to send at once
     (`Session.send_queued_now`). The end of the interrupted turn writes these alone and
-    empties the set (`Session._release_held`). The other held messages stay held until the
-    next turn ends."""
+    empties the set (`calu.session.requests._release_held`). The other held messages stay
+    held until the next turn ends."""
     clock_alarm: str | None = None  # a backward clock jump no human has answered yet (D32)
     store_failures: int = 0  # database writes that failed in a row (D59)
     stopping: bool = False  # a stop was already started, so it is not started twice

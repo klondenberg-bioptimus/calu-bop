@@ -276,7 +276,7 @@ def test_the_hook_timeouts_match_what_each_hook_waits_for(tmp_path: Path):
     """PreToolUse never waits for a human. The result review hooks may: an escalated result
     is decided inside them (`REVIEW_HOOK_TIMEOUT_S`)."""
     from calu.claude.sdk_runner import HOOK_TIMEOUT_S, REVIEW_HOOK_TIMEOUT_S
-    from calu.session import CHECKER_DEADLINE_S
+    from calu.gate import CHECKER_DEADLINE_S
 
     runner = SdkRunner(tmp_path, ClaudeConfig())
     hooks = runner._options(None, None).hooks  # type: ignore[arg-type]

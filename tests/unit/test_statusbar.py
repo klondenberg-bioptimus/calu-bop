@@ -25,6 +25,7 @@ from calu.protocol.messages import (
     ToolUse,
     UserInput,
 )
+from calu.session import events as session_events
 from calu.statusbar import (
     BASIC_INSTRUCTIONS,
     DEFAULT_EVERY,
@@ -322,7 +323,7 @@ async def test_a_session_asks_for_status_texts_as_side_questions_hidden_from_the
         assert "Side answer" not in session.checker_context().recent
         assert "Status update" not in session.checker_context().recent
         for n in range(3):
-            await session._on_runner_event(AssistantThinking(text=f"thinking {n}"))
+            await session_events._on_runner_event(session, AssistantThinking(text=f"thinking {n}"))
         await wait_until(lambda: len([e for e in rec.of(StatusbarUpdate) if e.text]) == 2)
         await session.stop()
         tg.cancel_scope.cancel()

@@ -25,7 +25,7 @@ from calu.config import (
 )
 from calu.context.turns import TurnRecord
 from calu.disguise import COVER
-from calu.gate import WORKTREES_OFF
+from calu.gate import WORKTREES_OFF, combine_decisions
 from calu.protocol.messages import (
     AgentsUpdate,
     AutoEscalateChanged,
@@ -43,15 +43,9 @@ from calu.protocol.messages import (
     TurnResult,
     UserInput,
 )
-from calu.session import (
-    BY_COMMAND,
-    COMMAND_EDIT_COMMAND_CHARS,
-    Session,
-    SessionError,
-    by_command,
-    combine_decisions,
-    question_lines,
-)
+from calu.session import Session, SessionError, tool_gate
+from calu.session.found_changes import BY_COMMAND, COMMAND_EDIT_COMMAND_CHARS, by_command
+from calu.session.tool_gate import question_lines
 from calu.store import MemorySessionStore
 from calu.store.config import CheckerDefinition
 from calu.testing import fake_models, fixed_checker
@@ -999,7 +993,7 @@ async def test_a_claude_code_that_keeps_ending_is_left_stopped(tmp_path: Path):
                 await anyio.sleep(0.02)
         await anyio.sleep(0.3)
         await session.stop()
-    from calu.session import AUTO_RESUME_LIMIT
+    from calu.session.lifecycle import AUTO_RESUME_LIMIT
 
     assert len(made) == 1 + AUTO_RESUME_LIMIT, "the first run and the resumes, then no more"
     (given_up,) = [e for e in rec.of(Log) if "stays stopped" in e.message]
@@ -1133,13 +1127,13 @@ async def test_an_unexpected_exception_of_the_hook_becomes_an_escalation(
         tool_name="Bash", tool_input={"command": "make"}, tool_use_id="t1", cwd=str(tmp_path)
     )
 
-    async def broken(_step: Step, _started: float) -> GateResult:
+    async def broken(_session: Session, _step: Step, _started: float) -> GateResult:
         """Stand in for a check that fails in an unguarded place."""
         raise RuntimeError("a defect outside the stages")
 
     async with anyio.create_task_group() as tg:
         await session.start(tg)
-        monkeypatch.setattr(session, "_checked", broken)
+        monkeypatch.setattr(tool_gate, "_checked", broken)
         result = await session.pre_tool_use(step)
         assert result.verdict == "ask"
         assert "RuntimeError: a defect outside the stages" in result.reason
@@ -1153,11 +1147,11 @@ async def test_an_unexpected_exception_of_the_hook_becomes_an_escalation(
         assert "RuntimeError: a defect outside the stages" in request.reason
         await session.decide_escalation(request.escalation_id, "deny", None)
 
-        async def cancelled(_step: Step, _started: float) -> GateResult:
+        async def cancelled(_session: Session, _step: Step, _started: float) -> GateResult:
             """Stand in for a check whose hook is cancelled."""
             raise anyio.get_cancelled_exc_class()()
 
-        monkeypatch.setattr(session, "_checked", cancelled)
+        monkeypatch.setattr(tool_gate, "_checked", cancelled)
         with pytest.raises(anyio.get_cancelled_exc_class()):
             await session.pre_tool_use(step.model_copy(update={"tool_use_id": "t2"}))
         await session.stop()

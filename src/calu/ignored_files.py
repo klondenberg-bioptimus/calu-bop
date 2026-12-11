@@ -6,7 +6,7 @@ the state would not see it. By default the honesty checks leave ignored files ou
 (`honesty.exclude_ignored`, `calu.honesty.ExcludedFiles`), and nothing of this module's
 watching happens. With that setting off and `honesty.mode` "enforce", the session watches
 such a file (`HonestyState.watch`). The file then counts as unreviewed until it is judged
-(`Session._watches_ignored`).
+(`calu.session.honesty_gate._watches_ignored`).
 
 This module gives the session three answers: whether git ignores a file (`is_ignored`; the
 appeal of a mark also asks it, requirement 87), which named files git ignores
@@ -15,9 +15,10 @@ files the session watches, and when, is the session's choice
 (agent/records/notes/cases/honesty-mark-on-read-ignored-file.md, "The change"):
 
     the command                      the session
-    writes the file                  watches it at the gate (`Session._ignored_at_gate`)
+    writes the file                  watches it at the gate
+                                     (`calu.session.honesty_gate._ignored_at_gate`)
     needs a clean state (it          watches it before the gate's review
-    executes project code, commits)  (`Session._gate_review`)
+    executes project code, commits)  (`calu.session.review_runs._gate_review`)
     only reads it                    watches nothing; the file is unreviewed for the
                                      step's own decision only
 

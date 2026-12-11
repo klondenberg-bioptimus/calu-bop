@@ -15,6 +15,7 @@ from calu.checkers.policy import Route
 from calu.checkers.rules import Rules
 from calu.cli import build_parser
 from calu.config import BuiltInRulesConfig
+from calu.session import configuration
 from calu.temp_rules import (
     PROMPT_HEADING,
     RuleError,
@@ -243,5 +244,5 @@ def test_the_session_s_checkers_read_the_rules_of_its_scope(tmp_path: Path) -> N
     assert session.rules.built_in.calu_commands is False
 
     session.session_id = "c1"  # the conversation becomes known after the start
-    session._follow_temporary_rules()
+    configuration._follow_temporary_rules(session)
     assert "Only for conversation c1." in prompt(Route.COMMAND)

@@ -17,7 +17,8 @@ from calu.arc.memory import MemoryArcStore
 from calu.arc.model import Wake
 from calu.claude.runner import Fork
 from calu.protocol.messages import ArcMessage, ChatSendParams, TurnResult, UserInput
-from calu.session import ARC_LABEL, Session
+from calu.session import Session
+from calu.session.arc_link import ARC_LABEL
 from tests.unit.helpers import Recorder, make_session
 
 pytestmark = pytest.mark.anyio

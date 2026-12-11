@@ -41,8 +41,9 @@ Sources of cases:
 - the `escalations` table: every resolved escalation of a step that a checker ran on becomes a
   case whose expected decision is the human's (allowed -> ALLOW, denied -> DENY),
   with ESCALATE as an acceptable alternative. The step's input and the file it would have
-  changed come from the escalation's context (`Session._escalation_row_context`), so the case can be
-  reproduced in a temporary directory.
+  changed come from the escalation's context
+  (`calu.session.events._escalation_row_context`), so the case can be reproduced in a
+  temporary directory.
 """
 
 from collections.abc import Sequence

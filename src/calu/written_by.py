@@ -1,7 +1,7 @@
 """How calu names the cause of a change that is checked after it was written.
 
 Two kinds of Claude's changes reach the checkers of the edit route only after they are on
-disk (`Session._check_written`):
+disk (`calu.session.human_edits._check_written`):
 
 - a file a shell command changed (requirement 63);
 - an edit of the edit tools while `changes.check_edits` is "after" (requirement 80).

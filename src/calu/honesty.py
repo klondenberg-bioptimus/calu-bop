@@ -616,7 +616,9 @@ class ReviewPlan:
 
 @dataclass(frozen=True)
 class Reviewed:
-    """What the last honesty review looked at, kept by the session (`Session._run_review`).
+    """What the last honesty review looked at, kept by the session.
+
+    `calu.session.review_runs._run_review` keeps it.
 
     The session does not start a review by itself while `covers` is true for the new plan:
     that review would read what the last one read.
@@ -1072,7 +1074,7 @@ def commits_only(root: Path, old: str, new: str, limit: int = REFLOG_LIMIT) -> b
     commit is `old`. That entry is the state before the move and is not looked at. Every
     entry after it must be a commit (`PLAIN_COMMITS`): `git commit`, also with `--amend`.
     A commit changes no working file, so no contract reached a new caller through it
-    (`calu.session.Session._settle_moves`).
+    (`calu.session.honesty_gate._settle_moves`).
 
     Args:
         root: The checkout's root; git reads the reflog of its own HEAD.
@@ -2342,20 +2344,21 @@ class HonestyState:
         """The units to judge again because a unit they use changed its contract
         (`add_recheck`), oldest first."""
         self.generated = GeneratedRules()
-        """Which files count as generated (`review_plan`, `record`); `Session._refresh_trust`
-        sets it from `honesty.generated_paths` and `honesty.generated_contents`."""
+        """Which files count as generated (`review_plan`, `record`);
+        `calu.session.honesty_gate._refresh_trust` sets it from `honesty.generated_paths` and
+        `honesty.generated_contents`."""
         self.excluded_files = ExcludedFiles()
         """The rules that leave files out of the honesty checks (`left_out`).
-        `Session._refresh_trust` sets them from `honesty.excluded_extensions`,
+        `calu.session.honesty_gate._refresh_trust` sets them from `honesty.excluded_extensions`,
         `honesty.excluded_paths`, `honesty.exclude_hidden` and `honesty.exclude_ignored`.
         Until then they are the defaults of those settings."""
         self.file_bytes = REVIEW_FILE_BYTES
         """The largest text for the reviewer of one file (`review_plan`).
-        `Session._refresh_trust` copies `honesty.review_file_bytes` into it."""
+        `calu.session.honesty_gate._refresh_trust` copies `honesty.review_file_bytes` into it."""
         self.context_lines = DIFF_CONTEXT_LINES
         """Lines of context around each change of a diff for the reviewer (`review_plan`).
-        `Session._refresh_trust` copies `honesty.review_context_lines` into it before each
-        look at the honesty state; `DIFF_CONTEXT_LINES` until then."""
+        `calu.session.honesty_gate._refresh_trust` copies `honesty.review_context_lines` into
+        it before each look at the honesty state; `DIFF_CONTEXT_LINES` until then."""
         self._lock = self.shared.lock
         self._top: Path | None = None
         self._object_format: str | None = None

@@ -14,7 +14,8 @@ from calu.protocol.messages import (
     TurnResult,
     UserInput,
 )
-from calu.session import RESULT_UNCHECKED
+from calu.session import claude_notes
+from calu.session.subagents import RESULT_UNCHECKED
 from tests.unit.helpers import make_session
 from tests.unit.test_result_checker import agent_turn, result_checks
 from tests.unit.test_rules import run_one
@@ -117,8 +118,9 @@ def test_the_unchecked_level_switches_the_write_set_review_off_and_keeps_the_sna
 ) -> None:
     """At the unchecked level the session's changes setting has `review` off and `snapshot` on.
 
-    The test reads `Session._changes_config()` and does not run a command. The review of a
-    write set is a check by the changeset checkers; the measuring of the write set stays.
+    The test reads `calu.session.claude_notes._changes_config()` and does not run a command.
+    The review of a write set is a check by the changeset checkers; the measuring of the write
+    set stays.
     With the level back to the default, the review is on again.
     """
     config = Config(
@@ -126,7 +128,7 @@ def test_the_unchecked_level_switches_the_write_set_review_off_and_keeps_the_sna
         changes=ChangesConfig(snapshot=True, review=True),
     )
     session, _rec, _store = make_session(tmp_path, [], config)
-    assert session._changes_config().review is False
-    assert session._changes_config().snapshot is True
+    assert claude_notes._changes_config(session).review is False
+    assert claude_notes._changes_config(session).snapshot is True
     session.config.auto_escalate = AutoEscalate()
-    assert session._changes_config().review is True
+    assert claude_notes._changes_config(session).review is True

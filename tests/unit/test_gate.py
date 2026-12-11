@@ -12,9 +12,8 @@ import pytest
 
 import calu.escalations as escalations_module
 import calu.gate as gate_module
-import calu.session as session_module
 from calu.changes import SnapshotError
-from calu.checkers import Step
+from calu.checkers import Route, Step
 from calu.claude.runner import GateResult, HumanAnswer, Verdict
 from calu.claude.sdk_runner import HOOK_TIMEOUT_S
 from calu.config import ChangesConfig, Config
@@ -30,7 +29,8 @@ from calu.protocol.messages import (
     TurnResult,
     UserInput,
 )
-from calu.session import SessionError
+from calu.session import Session, SessionError, configuration, events
+from calu.session.shared import NARRATOR_DEADLINE_S
 from calu.testing import _last_prompt, fake_models, fixed_checker
 from tests.unit.helpers import make_session
 from tests.unit.test_result_checker import agent_turn
@@ -240,8 +240,8 @@ async def test_the_checking_count_is_zero_after_a_write_set_review(tmp_path: Pat
         await session.send_chat(ChatSendParams(text="generate it"))
         await rec.wait_for(TurnResult)
         assert session._run_state.checking == 0
-        async with session._checking_scope():
-            assert session._derived_state() == "checking"
+        async with configuration._checking_scope(session):
+            assert events._derived_state(session) == "checking"
         assert session._run_state.checking == 0
         await session.stop()
         tg.cancel_scope.cancel()
@@ -252,10 +252,8 @@ async def test_the_checking_count_is_zero_after_a_write_set_review(tmp_path: Pat
 
 def test_the_gate_answers_before_the_hook_times_out():
     """sg4: narrator plus checker deadline used to equal the hook timeout exactly."""
-    assert session_module.NARRATOR_DEADLINE_S + session_module.CHECKER_DEADLINE_S < (
-        session_module.GATE_BUDGET_S
-    )
-    assert session_module.HOLD_BUDGET_S + session_module.GATE_BUDGET_S <= HOOK_TIMEOUT_S - 120
+    assert NARRATOR_DEADLINE_S + gate_module.CHECKER_DEADLINE_S < gate_module.GATE_BUDGET_S
+    assert gate_module.HOLD_BUDGET_S + gate_module.GATE_BUDGET_S <= HOOK_TIMEOUT_S - 120
 
 
 async def test_a_check_that_does_not_finish_in_its_budget_escalates(
@@ -264,7 +262,7 @@ async def test_a_check_that_does_not_finish_in_its_budget_escalates(
     """sg4: one budget for narration, diff and checkers; past it a human is asked."""
     monkeypatch.setattr(gate_module, "GATE_BUDGET_S", 0.2, raising=False)
     session, rec, _store = make_session(tmp_path, [])
-    (checker,) = session.checkers[session_module.Route.COMMAND]
+    (checker,) = session.checkers[Route.COMMAND]
 
     async def hang(*args: object, **kwargs: object) -> None:
         await anyio.sleep_forever()
@@ -312,14 +310,16 @@ async def test_a_bookkeeping_error_never_weakens_a_denial(tmp_path: Path):
     assert result.verdict is Verdict.DENY and f"{COVER}:deny" in result.reason
 
 
-async def test_an_error_while_recording_the_step_asks_a_human(tmp_path: Path):
+async def test_an_error_while_recording_the_step_asks_a_human(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
     """ci4: the code before the decision is covered as well."""
     session, _rec, _store = make_session(tmp_path, [])
 
-    async def broken() -> str | None:
+    async def broken(_session: Session) -> str | None:
         raise RuntimeError("git is broken")
 
-    session._git_head = broken  # type: ignore[method-assign]
+    monkeypatch.setattr(events, "_git_head", broken)
     result = await session.pre_tool_use(bash("ls", "t1", tmp_path))
     assert result.verdict is Verdict.ASK and "internal error" in result.reason
 
@@ -1001,18 +1001,18 @@ async def test_a_failure_while_recording_the_turn_result_still_ends_the_turn(
     """ci3: the busy flag is cleared and the event forwarded, whatever the bookkeeping does."""
     session, rec, _store = make_session(tmp_path, [])
 
-    async def broken(event: TurnResult) -> None:
+    async def broken(_session: Session, event: TurnResult) -> None:
         raise RuntimeError("bookkeeping failed")
 
-    monkeypatch.setattr(session, "_on_turn_result", broken)
+    monkeypatch.setattr(events, "_on_turn_result", broken)
     async with anyio.create_task_group() as tg:
         await session.start(tg)
         session._run_state.busy = True
-        await session._refresh_state()
+        await events._refresh_state(session)
         assert session.state == "running"
         event = TurnResult(result="done", is_error=False, session_id="s")
         with pytest.raises(RuntimeError):
-            await session._on_runner_event(event)
+            await events._on_runner_event(session, event)
         assert not session._run_state.busy and session.state == "idle"
         assert rec.of(TurnResult)
         await session.stop()

@@ -13,7 +13,6 @@ import anyio
 import pytest
 
 import calu.gate as gate_module
-import calu.session as session_module
 from calu.call_locks import CallLocks, shared_space
 from calu.checkers import Step
 from calu.checkouts import Checkout
@@ -29,6 +28,7 @@ from calu.locking import (
     worktree_key,
 )
 from calu.protocol.messages import ChatSendParams, ToolResult, TurnResult
+from calu.session import events, tool_gate
 from tests.unit.helpers import default_settings, make_session
 
 pytestmark = pytest.mark.anyio
@@ -497,8 +497,8 @@ async def test_an_edit_that_lands_while_a_command_waits_is_not_counted_as_its_ch
 async def test_a_hold_after_a_lock_wait_ends_within_the_hooks_time(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(session_module, "HOOK_TIMEOUT_S", 4.0)
-    monkeypatch.setattr(session_module, "LOCK_HOOK_MARGIN_S", 0.5)
+    monkeypatch.setattr(tool_gate, "HOOK_TIMEOUT_S", 4.0)
+    monkeypatch.setattr(tool_gate, "LOCK_HOOK_MARGIN_S", 0.5)
     monkeypatch.setattr(gate_module, "HOLD_BUDGET_S", 2.0)
     workspace = tmp_path / "project"
     workspace.mkdir()
@@ -581,7 +581,9 @@ async def test_the_command_checkers_flag_reaches_the_locks(tmp_path: Path) -> No
 
     assert (await session.pre_tool_use(command("install it # calu:outside", "t1"))).verdict
     assert session.locks.holding()["t1"][-1] == (GLOBAL_KEY, "exclusive")
-    await session._on_runner_event(ToolResult(tool_use_id="t1", is_error=False, content="ok"))
+    await events._on_runner_event(
+        session, ToolResult(tool_use_id="t1", is_error=False, content="ok")
+    )
     assert (await session.pre_tool_use(command("make", "t2"))).verdict
     assert session.locks.holding()["t2"][-1] == (GLOBAL_KEY, "shared")
     session.locks.close()
@@ -642,7 +644,9 @@ async def test_a_running_session_follows_a_changed_locking_setting(tmp_path: Pat
     root = str(session.checkouts.main.root)
     assert session.locks.holding()["t2"][0] == (worktree_key(root), "exclusive")
     session.apply_settings(default_settings(workspace, Config()))
-    await session._on_runner_event(ToolResult(tool_use_id="t2", is_error=False, content="ok"))
+    await events._on_runner_event(
+        session, ToolResult(tool_use_id="t2", is_error=False, content="ok")
+    )
     assert (await session.pre_tool_use(command("make lint", "t3"))).verdict
     assert session.locks.holding()["t3"] == ()
     session.locks.close()

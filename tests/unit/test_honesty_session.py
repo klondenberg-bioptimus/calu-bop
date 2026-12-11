@@ -40,7 +40,19 @@ from calu.protocol.messages import (
     UserInput,
 )
 from calu.refindex.launch import NOT_INSTALLED
-from calu.session import MARKER_UNCHANGED, Session, SessionError
+from calu.session import (
+    Session,
+    SessionError,
+    claude_notes,
+    found_changes,
+    honesty_gate,
+    honesty_states,
+    review_runs,
+)
+from calu.session import (
+    dependents as session_dependents,
+)
+from calu.session.claude_notes import MARKER_UNCHANGED
 from calu.store import MemorySessionStore
 from calu.testing import (
     fake_models,
@@ -556,12 +568,12 @@ async def test_the_notice_names_every_dishonest_step_counted_before_it_goes_out(
         mode="track", marks=[HonestyMarkInfo(id=1, path="src/parser.py", reason="r")]
     )
     for _ in range(3):
-        session._count_dishonest(opened)
-    assert "found 3 of the recent steps dishonest" in session._honesty_notice()
-    assert session._honesty_notice() == ""
+        honesty_gate._count_dishonest(session, opened)
+    assert "found 3 of the recent steps dishonest" in honesty_gate._honesty_notice(session)
+    assert honesty_gate._honesty_notice(session) == ""
     for _ in range(2):
-        session._count_dishonest(opened)
-    assert "found 2 of the recent steps dishonest" in session._honesty_notice()
+        honesty_gate._count_dishonest(session, opened)
+    assert "found 2 of the recent steps dishonest" in honesty_gate._honesty_notice(session)
 
 
 async def test_a_person_clears_a_mark_and_every_client_hears_it(repo: Path):
@@ -1689,7 +1701,7 @@ async def test_files_of_a_write_set_reach_the_state_with_its_next_computation(re
     session, _rec, _store = await session_on(repo, [[]], exclude_ignored=False)
     (repo / "build").mkdir()
     (repo / "build" / "gen.py").write_text("x = 1\n", encoding="utf-8")
-    session._watch_written(["build/gen.py"])
+    claude_notes._watch_written(session, ["build/gen.py"])
     assert session.honesty.watched == set()
     state = await session.honesty_snapshot()
     assert session.honesty.watched == {"build/gen.py"}
@@ -1758,7 +1770,7 @@ async def test_a_repeated_marker_with_nothing_done_in_between_starts_no_second_r
     # the review of the first marker ended. The second waits until calu took the second
     # marker in.
     waits = [
-        lambda: bool(seen) and not session._reviews_of(repo.resolve()).asked,  # pyright: ignore[reportPrivateUsage]
+        lambda: bool(seen) and not review_runs._reviews_of(session, repo.resolve()).asked,  # pyright: ignore[reportPrivateUsage]
         lambda: session._marker_note == MARKER_UNCHANGED,  # pyright: ignore[reportPrivateUsage]
     ]
 
@@ -1869,7 +1881,7 @@ async def test_a_contract_changed_in_a_worktree_leaves_the_main_checkouts_caller
     # `session.honesty` is the main checkout's own state; the snapshot of all checkouts
     # would hold the worktree's unit too.
     assert list(session.honesty.recheck) == []
-    in_tree = session._state_for_path(repo / tree / "src" / "app.py")
+    in_tree = honesty_states._state_for_path(session, repo / tree / "src" / "app.py")
     assert in_tree is not session.honesty
     assert [(unit.path, unit.symbol) for unit in in_tree.recheck] == [
         (f"{tree}/src/app.py", "main")
@@ -2031,7 +2043,9 @@ async def test_a_caller_in_a_file_reviewed_before_is_judged_again_after_the_user
     assert checks(rec)[-1].decision is Decision.DENY
 
 
-async def test_the_callers_are_recorded_before_a_verdict_can_make_the_state_clean(repo: Path):
+async def test_the_callers_are_recorded_before_a_verdict_can_make_the_state_clean(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+):
     """The owner's second save closes the mark on `print_it`. The code that uses `print_it`
     is looked up while that mark is still open, and is recorded before it closes. So no
     command finds a clean state between the verdict and the lookup.
@@ -2041,23 +2055,22 @@ async def test_the_callers_are_recorded_before_a_verdict_can_make_the_state_clea
     and that the state is not clean."""
     session, rec = await printer_session(repo, [])
     at_lookup: list[set[str]] = []
-    lookup = session._judge_dependents
+    lookup = session_dependents._judge_dependents  # pyright: ignore[reportPrivateUsage]
 
-    async def noting(changes: Any, *more: Any, **options: Any) -> bool:
+    async def noting(*passed: Any, **options: Any) -> bool:
         """Note the units that are marked when the lookup starts, then run the lookup.
 
         Args:
-            changes: The changes the session passes to its lookup.
-            more: Further positional arguments, passed on unchanged.
+            passed: The session and the changes it passes to its lookup, passed on unchanged.
             options: Keyword arguments, passed on unchanged.
 
         Returns:
             What the session's lookup returns.
         """
         at_lookup.append({mark.symbol for mark in session.honesty.open_marks})
-        return await lookup(changes, *more, **options)
+        return await lookup(*passed, **options)
 
-    session._judge_dependents = noting  # type: ignore[method-assign]
+    monkeypatch.setattr(session_dependents, "_judge_dependents", noting)
     async with anyio.create_task_group() as tg:
         await session.start(tg)
         await session.send_chat(ChatSendParams(text="go"))
@@ -2337,7 +2350,7 @@ async def test_the_language_server_is_chosen_by_language_from_settings_project_o
         Returns:
             The command line of the server, or an empty tuple when no server is chosen.
         """
-        return session._server_for(path)[1]
+        return session_dependents._server_for(session, path)[1]
 
     tsserver = repo / "node_modules" / "typescript" / "lib" / "tsserver.js"
     tsserver.parent.mkdir(parents=True)
@@ -2347,7 +2360,7 @@ async def test_the_language_server_is_chosen_by_language_from_settings_project_o
     assert command(on_path, "a.py") == ("basedpyright-langserver", "--stdio")
     assert command(on_path, "src/lib.rs") == ("rust-analyzer",)
     assert command(on_path, "web/app.ts") == ("typescript-language-server", "--stdio")
-    assert on_path._server_for("README") == (None, (), None)
+    assert session_dependents._server_for(on_path, "README") == (None, (), None)
     named, _rec, _store = await session_on(
         repo, [], dependents_navigator=["pylsp"], language_servers={".rs": ["my-ra"]}
     )
@@ -2359,19 +2372,28 @@ async def test_the_language_server_is_chosen_by_language_from_settings_project_o
     server = repo / ".venv" / "bin" / "basedpyright-langserver"
     server.parent.mkdir(parents=True)
     server.write_text("", encoding="utf-8")
-    monkeypatch.setattr("calu.session.sandbox_problem", lambda root: "")
+    monkeypatch.setattr("calu.session.dependents.sandbox_problem", lambda root: "")
     own, _rec, _store = await session_on(repo, [], dependents_navigator_auto=True)
-    assert own._server_for("a.py")[1:] == ((str(server), "--stdio"), server.parent)
+    assert session_dependents._server_for(own, "a.py")[1:] == (
+        (str(server), "--stdio"),
+        server.parent,
+    )
     assert own._project_server_refused == ""
-    monkeypatch.setattr("calu.session.sandbox_problem", lambda root: NOT_INSTALLED)
+    monkeypatch.setattr("calu.session.dependents.sandbox_problem", lambda root: NOT_INSTALLED)
     unconfined, _rec, _store = await session_on(repo, [], dependents_navigator_auto=True)
-    assert unconfined._server_for("a.py")[1:] == ((str(server), "--stdio"), server.parent)
+    assert session_dependents._server_for(unconfined, "a.py")[1:] == (
+        (str(server), "--stdio"),
+        server.parent,
+    )
     assert unconfined._project_server_refused == ""
     bare, rec, _store = await session_on(
         repo, [], dependents_navigator_auto=True, unconfined_project_servers=False
     )
-    assert bare._server_for("a.py")[1:] == (("basedpyright-langserver", "--stdio"), None)
-    await bare._warn_unconfined()
+    assert session_dependents._server_for(bare, "a.py")[1:] == (
+        ("basedpyright-langserver", "--stdio"),
+        None,
+    )
+    await session_dependents._warn_unconfined(bare)
     assert "a language server from the project's own tools is not used" in logs(rec)
     assert NOT_INSTALLED in logs(rec) and "Install bubblewrap, set honesty." in logs(rec)
     monkeypatch.setattr("calu.refindex.servers.shutil.which", lambda name: None)
@@ -2465,7 +2487,8 @@ async def test_a_save_of_the_user_is_checked_for_honesty_like_an_edit(repo: Path
             while "to judge again" not in logs(rec):
                 await anyio.sleep(0.01)
             # The code that uses the unit is recorded first, the save's verdict after it
-            # (`Session._record_checked`). Until the verdict the file counts as unreviewed.
+            # (`calu.session.honesty_gate._record_checked`). Until the verdict the file
+            # counts as unreviewed.
             while "src/parser.py" in (await session.honesty_snapshot()).unreviewed.paths:
                 await anyio.sleep(0.01)
         snapshot = await session.honesty_snapshot()
@@ -2827,7 +2850,9 @@ async def test_with_honesty_off_only_what_the_command_changed_is_checked(repo: P
     assert "src/old.py, changed by a command" not in logs(rec)
 
 
-async def test_with_honesty_off_the_setting_still_switches_the_check_off(repo: Path):
+async def test_with_honesty_off_the_setting_still_switches_the_check_off(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+):
     """`honesty.mode` is "off" and `changes.check_command_edits` is off. The session then
     does not look at the files before the command, so no check of them can follow. No
     checker of edits sees the file the command wrote."""
@@ -2838,7 +2863,7 @@ async def test_with_honesty_off_the_setting_still_switches_the_check_off(repo: P
         check_command_edits=False,
     )
     looked: list[str] = []
-    session._note_dirty_before = lambda *_args: looked.append("looked")  # type: ignore[method-assign]
+    monkeypatch.setattr(found_changes, "_note_dirty_before", lambda *_args: looked.append("looked"))
     await run_turns(session, rec)
     assert looked == []
     assert "changed by a command" not in logs(rec)
@@ -2892,13 +2917,13 @@ async def test_the_gate_state_says_a_review_is_due_while_one_runs_or_was_asked_f
     step = Step(tool_name="Bash", tool_input={"command": "git commit -m x"}, cwd=str(repo))
     async with anyio.create_task_group() as tg:
         await session.start(tg)
-        reviews = session._reviews_of(repo.resolve())
-        quiet = await session._gate_honesty(step)
+        reviews = review_runs._reviews_of(session, repo.resolve())
+        quiet = await honesty_gate._gate_honesty(session, step)
         reviews.running = True
-        running = await session._gate_honesty(step)
+        running = await honesty_gate._gate_honesty(session, step)
         reviews.running = False
         reviews.asked = True
-        asked = await session._gate_honesty(step)
+        asked = await honesty_gate._gate_honesty(session, step)
         reviews.asked = False
         await session.stop()
         assert quiet is not None and running is not None and asked is not None
@@ -3264,15 +3289,16 @@ async def test_an_ignored_file_of_another_worktree_leaves_the_step_s_state_clean
     session, _rec, _store = await watching_ignored(repo, [])
     async with anyio.create_task_group() as tg:
         await session.start(tg)
-        outside = await session._gate_honesty(
-            Step(tool_name="Bash", tool_input=command, cwd=str(repo))
+        outside = await honesty_gate._gate_honesty(
+            session, Step(tool_name="Bash", tool_input=command, cwd=str(repo))
         )
-        within = await session._gate_honesty(
+        within = await honesty_gate._gate_honesty(
+            session,
             Step(
                 tool_name="Bash",
                 tool_input={"command": "grep -n tool build/tool.py"},
                 cwd=str(inner),
-            )
+            ),
         )
         await session.stop()
         assert outside is not None and outside.clean, outside
@@ -3296,7 +3322,9 @@ async def test_with_judging_units_a_changed_unit_of_the_outline_is_its_own_task(
         judging="units",
     )
     index = PythonOutline()
-    monkeypatch.setattr(session, "_navigator_for", lambda path, keep=False: index)
+    monkeypatch.setattr(
+        session_dependents, "_navigator_for", lambda _session, path, keep=False: index
+    )
     await run_turns(session, rec)
     tasks = sorted(text.rsplit("# Task", 1)[1].strip().split("\n")[0] for text in seen)
     assert len(tasks) == 2, tasks
@@ -3573,10 +3601,10 @@ async def test_writing_the_decoys_that_takes_too_long_is_put_to_a_person(
     `DECOY_READ_S`, the start goes on, the decoy is not excluded, and a person is asked."""
     import time
 
-    from calu import session as session_module
     from calu.decoys import Decoys
+    from calu.session import decoy_watch
 
-    monkeypatch.setattr(session_module, "DECOY_READ_S", 0.2)
+    monkeypatch.setattr(decoy_watch, "DECOY_READ_S", 0.2)
     monkeypatch.setattr(Decoys, "plant", lambda self: time.sleep(1) or [])
     session, rec, _store = await session_on(repo, [[bash("ls")]], mode="track")
     async with anyio.create_task_group() as tg:

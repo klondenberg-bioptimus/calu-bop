@@ -14,7 +14,7 @@ Claude for every variant instead.
 
 The **settings note** (`settings_note`) says which settings are in force. The session sends
 it as one of calu's notes with Claude's first checked tool call of a run, and again
-whenever the note would read differently (`Session._settings_notice`).
+whenever the note would read differently (`calu.session.claude_notes._settings_notice`).
 
 Both are worded with the cover name for calu (`calu.disguise.COVER`, requirement 82): Claude
 does not read calu's name in them.

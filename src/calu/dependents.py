@@ -15,7 +15,7 @@ calu knows the units of a file:
 - For a language calu has a parser for (`PARSED_SUFFIXES`, Python today) it compares the
   definitions itself and names the function around each place.
 - For every other language the honesty checker of the edit names the units whose contract
-  changed (`contract_changed` of its answer, `Session._named_contracts`), and the
+  changed (`contract_changed` of its answer, `calu.session.dependents._named_contracts`), and the
   language's code navigator names the unit around each use from its outline of the file
   (`NavigatorIndex.units_around`): the function, method or class, as in Python. Only where
   the project has no navigator for the language is the unit around a use not known; the
@@ -34,7 +34,7 @@ How it works, for a parsed language:
    A change of it is reported for the module, because every importer runs it.
    A file that changed without a checked edit (a command rewrote it) is compared the same
    way before the next honesty review, with the text it had when it was last clean
-   (`Session._follow_command_changes`).
+   (`calu.session.dependents._follow_command_changes`).
 2. After the edit succeeded, `find_dependents` asks a reference index (`calu.refindex`)
    which places use the unit. Every place counts, also the ones the index could not decide.
    Judging a unit once too often is cheaper than missing one.

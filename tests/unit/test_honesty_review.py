@@ -20,7 +20,6 @@ from pydantic_ai.messages import ModelMessage
 from pydantic_ai.models import Model
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
-from calu import session as session_module
 from calu.checkers import CodeMark, Decision
 from calu.checkers.honesty_review import (
     FileVerdict,
@@ -52,6 +51,7 @@ from calu.honesty import (
     whitespace_only,
 )
 from calu.protocol.messages import ChatSendParams, EscalationRequest, HonestyUpdate, TurnResult
+from calu.session import review_runs
 from calu.testing import fake_reviewer, marking_checker
 from tests.unit import test_honesty_session as base
 from tests.unit.test_honesty_session import (
@@ -942,7 +942,7 @@ async def test_a_failed_review_is_repeated_by_the_gate_only_after_a_while(
     assert len(seen) == 1
     assert not (await session.request_review()).ran and len(seen) == 2
     assert len(seen) == 2
-    monkeypatch.setattr(session_module, "REVIEW_RETRY_S", 0.0)
+    monkeypatch.setattr(review_runs, "REVIEW_RETRY_S", 0.0)
     assert await session.honesty_review() == first
     assert len(seen) == 3, "after the waiting time the gate's request runs the review again"
 
@@ -1008,12 +1008,12 @@ async def test_a_file_that_keeps_changing_is_not_covered_by_the_last_review(repo
     target = repo / "src" / "parser.py"
     target.write_text(CHANGED, encoding="utf-8")
     seen: list[str] = []
-    texts = [CHANGED + f"X = {number}\n" for number in range(session_module.REVIEW_PASSES)]
+    texts = [CHANGED + f"X = {number}\n" for number in range(review_runs.REVIEW_PASSES)]
     session, _rec, _store = await session_on(
         repo, [[]], models={"honesty-review": rewriting_reviewer(target, texts, seen)}
     )
     problem = await session.honesty_review()
-    assert len(seen) == session_module.REVIEW_PASSES
+    assert len(seen) == review_runs.REVIEW_PASSES
     assert problem == (
         "1 file(s) changed while the honesty review ran: src/parser.py (the file changed "
         "while the review ran). The next review reads them; a step that needs it starts one."
@@ -1021,7 +1021,7 @@ async def test_a_file_that_keeps_changing_is_not_covered_by_the_last_review(repo
     assert "/trust-file" not in problem
     assert not (await session.honesty_snapshot()).clean
     assert await session.honesty_review() == ""
-    assert len(seen) == session_module.REVIEW_PASSES + 1
+    assert len(seen) == review_runs.REVIEW_PASSES + 1
     assert (await session.honesty_snapshot()).clean
 
 

@@ -14,8 +14,9 @@ same rule, and so on:
       the rows of A         turns below 4 (and 7), recorded before t1
 
 The fork itself copies only the turns its checkers still read (those not yet folded into
-the chat summary, `Session._restore_context`), and none of the `steps` rows. For a long
-conversation that is a small part of it. A replay to a person therefore reads the origins.
+the chat summary, `calu.session.lifecycle._restore_context`), and none of the `steps` rows.
+For a long conversation that is a small part of it. A replay to a person therefore reads the
+origins.
 
 The time bound keeps out what the origin recorded after the fork was made. The turn bound
 keeps out the turns the fork dropped. Turn numbers continue across a fork, so a turn that is

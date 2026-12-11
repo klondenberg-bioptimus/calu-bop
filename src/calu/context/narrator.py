@@ -168,7 +168,7 @@ class Narrator:
                 exceeds the usage limits twice (e.g. `ModelHTTPError`, `UsageLimitExceeded`;
                 see `run_bounded`).
             httpx.HTTPError: For network errors. Callers that must not fail catch all exceptions
-                (see `Session._narrate_safely`).
+                (see `calu.session.events._narrate_safely`).
         """
         if not any(o.text.strip() for o in outputs):
             return ""

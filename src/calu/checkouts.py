@@ -18,9 +18,9 @@ step there as before, as a step outside the project.
 
 The registry lists every worktree git names: the locks, the write sets, the checker notes and
 the lookup of a path's checkout need all of them. The session's honesty state covers fewer
-(`Session._used_checkouts`): the main checkout and the worktrees the session touched. A
-session touches a worktree when a step works there or writes into it, and when one of its
-steps marks a file there. Creating a worktree is not touching it.
+(`calu.session.honesty_states._used_checkouts`): the main checkout and the worktrees the
+session touched. A session touches a worktree when a step works there or writes into it, and
+when one of its steps marks a file there. Creating a worktree is not touching it.
 
     step.cwd ──┐
     cd targets ┤

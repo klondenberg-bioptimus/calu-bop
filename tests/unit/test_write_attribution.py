@@ -36,7 +36,9 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 
 from calu.claude.fake_runner import FakeRunner
 from calu.protocol.messages import ChatSendParams, CheckResult, TurnResult, UserInput
-from calu.session import BY_COMMAND, COMMAND_EDIT_REMARK, Session
+from calu.session import Session
+from calu.session.found_changes import BY_COMMAND
+from calu.session.human_edits import COMMAND_EDIT_REMARK
 from calu.testing import fake_unit_checker, rule_based_checker
 from calu.write_log import CommandRecord, WriteLog
 from calu.written_by import BY_EDIT_CALLS, BY_EDIT_TOOL, BY_WORKTREE, by_unknown

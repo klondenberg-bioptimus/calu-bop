@@ -28,7 +28,7 @@ from calu.protocol.messages import (
     TurnResult,
     UserInput,
 )
-from calu.session import CROSS_SESSION_LABEL
+from calu.session.arc_link import CROSS_SESSION_LABEL
 from tests.unit.helpers import make_session
 from tests.unit.test_sdk_runner import AllowAll
 

@@ -176,7 +176,7 @@ class PythonOutline:
     It has the one method the per-unit honesty review asks an index
     (`calu.refindex.navigator.NavigatorIndex.outline_of`), and it starts no process. A
     test puts it into `Session._navigators` under "python", or returns it from a patched
-    `Session._navigator_for`.
+    `calu.session.dependents._navigator_for`.
     """
 
     def __init__(self, workspace: Path | None = None) -> None:

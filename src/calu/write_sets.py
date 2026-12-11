@@ -241,10 +241,11 @@ class WriteSets:
                 (`Session.step_checkouts`, D251); None snapshots the project directory only.
             nested: Names the worktrees inside the project directory, relative to it, which
                 the main checkout's snapshots leave out; None for none.
-            refresh: Reads the project's worktrees again (`Session._refresh_checkouts`); it
-                is awaited before the "after" snapshots, so that a worktree the call itself
-                created (`EnterWorktree`, `git worktree add`) is left out of the main
-                checkout's write set. Must not raise; None reads nothing again.
+            refresh: Reads the project's worktrees again
+                (`calu.session.tool_gate._refresh_checkouts`); it is awaited before the
+                "after" snapshots, so that a worktree the call itself created
+                (`EnterWorktree`, `git worktree add`) is left out of the main checkout's
+                write set. Must not raise; None reads nothing again.
         """
         self._workspace = workspace
         self._store = store
@@ -452,11 +453,12 @@ class WriteSets:
     def drop_before(self, tool_use_id: str) -> tuple[int | None, str] | None:
         """Forget the "before" snapshot of a call that does not start yet after all.
 
-        For an approved command that is held behind an escalation after its snapshot was
-        taken (`Session._checked`), or whose locks are given back while a person decides about
-        it (`Session.ask`, D276). The snapshot is taken again when the command may run, so that
-        what other calls write meanwhile is not counted as its write set, and its open window
-        does not mark the windows of other commands as overlapping.
+        The session calls it for an approved command that is held behind an escalation after
+        its snapshot was taken (`calu.session.tool_gate._checked`), or whose locks are given
+        back while a person decides about it (`Session.ask`, D276). The snapshot is taken
+        again when the command may run, so that what other calls write meanwhile is not
+        counted as its write set, and its open window does not mark the windows of other
+        commands as overlapping.
 
         Args:
             tool_use_id: Claude's id of the call; a call without a snapshot is ignored.
@@ -717,9 +719,9 @@ class WriteSets:
             write set whose patch is not whole (`ChangeSet.cut`: binary or oversized files are
             left out, or the patch was cut): no model has seen the rest. In the modes "enforce"
             and "enforce-commit" the honesty state is computed before the checkers run
-            (`Session._review_checkers`); a failure there also yields ESCALATE, and the checkers
-            do not run. The texts tell `review` which words of the decision to disguise for
-            Claude (`calu.disguise`).
+            (`calu.session.configuration._review_checkers`); a failure there also yields
+            ESCALATE, and the checkers do not run. The texts tell `review` which words of the
+            decision to disguise for Claude (`calu.disguise`).
         """
         extra = WRITE_SET_PROMPT.format(
             summary=inline(change.summary(), None), patch=fence(change.patch, "diff")

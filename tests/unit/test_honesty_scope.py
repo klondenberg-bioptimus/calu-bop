@@ -23,7 +23,7 @@ import json
 import os
 import threading
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -45,7 +45,7 @@ from calu.honesty import (
 )
 from calu.protocol.messages import ChatSendParams, TurnResult, UserInput
 from calu.run_state import PendingHonesty
-from calu.session import Session
+from calu.session import Session, honesty_gate, honesty_states, review_runs, tool_gate
 from calu.testing import fake_unit_checker
 from tests.unit import test_honesty_session
 from tests.unit.helpers import Recorder
@@ -120,11 +120,46 @@ async def certify_first(root: Path, session_store: Any) -> None:
     await session_store.certify_commit(first, tree, "user", "tester")
 
 
-def spy_reviews(session: Session) -> list[set[Path]]:
-    """Record the checkouts of every background review of changed files.
+REVIEWS_SEEN: dict[int, list[set[Path]]] = {}
+"""Per session (`id(session)`): the checkout roots of each background review, kept by
+`note_reviews` for the tests of this file."""
 
-    Side effects: wraps the review that the session's change queues run. Call it before
-    the session's first write.
+
+@pytest.fixture(autouse=True)
+def note_reviews(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Record the checkouts of every background review of changed files in this file's tests.
+
+    For the duration of a test it replaces `calu.session.review_runs._review_changes` by a
+    function that notes the review's roots under the session in `REVIEWS_SEEN` and then runs
+    the review. `REVIEWS_SEEN` is emptied after the test.
+
+    Args:
+        monkeypatch: pytest's monkeypatch fixture.
+
+    Yields:
+        Nothing; the test runs while the replacement is in place.
+    """
+    original = review_runs._review_changes  # pyright: ignore[reportPrivateUsage]
+
+    async def review(session: Session, roots: frozenset[Path]) -> None:
+        """Note the roots, then run the review.
+
+        Args:
+            session: The session whose review it is.
+            roots: The checkouts to review.
+        """
+        REVIEWS_SEEN.setdefault(id(session), []).append(set(roots))
+        await original(session, roots)
+
+    monkeypatch.setattr(review_runs, "_review_changes", review)
+    yield
+    REVIEWS_SEEN.clear()
+
+
+def spy_reviews(session: Session) -> list[set[Path]]:
+    """Return the list that gets the checkouts of every background review of a session.
+
+    `note_reviews` fills it. This function changes nothing in the session.
 
     Args:
         session: The session.
@@ -132,21 +167,7 @@ def spy_reviews(session: Session) -> list[set[Path]]:
     Returns:
         A list that gets the set of checkout roots of each background review.
     """
-    seen: list[set[Path]] = []
-    original: Callable[[frozenset[Path]], Awaitable[None]] = session._review_changes  # pyright: ignore[reportPrivateUsage]
-
-    async def review(roots: frozenset[Path]) -> None:
-        """Note the roots, then run the review.
-
-        Args:
-            roots: The checkouts to review.
-        """
-        seen.append(set(roots))
-        await original(roots)
-
-    # Each checkout's queue is created at its first write and takes the review from here.
-    session._review_changes = review  # pyright: ignore[reportPrivateUsage]
-    return seen
+    return REVIEWS_SEEN.setdefault(id(session), [])
 
 
 def states(session: Session) -> set[Path]:
@@ -752,9 +773,9 @@ async def test_a_mark_of_an_own_step_on_an_unused_worktree_is_kept(repo: Path) -
     await store.trust_file(sha(EXTRA_TEXT), EXTRA, "check", "an earlier session")
 
     async def mark() -> None:
-        """Record the checker's mark as `Session._mark_at_once` does."""
+        """Record the checker's mark as `calu.session.honesty_gate._mark_at_once` does."""
         found = CodeMark(path=EXTRA, symbol="add", reason="subtracts")
-        await session._apply_record(PendingHonesty(marks=[("honesty", [found], [])]))  # pyright: ignore[reportPrivateUsage]
+        await honesty_gate._apply_record(session, PendingHonesty(marks=[("honesty", [found], [])]))  # pyright: ignore[reportPrivateUsage]
 
     await run_with(session, rec, mark)
     read, run = checks(rec)
@@ -773,7 +794,7 @@ async def test_a_clean_mark_on_an_unused_worktree_does_not_bring_it_into_the_sco
     await leave_foreign_worktree(repo)
     session, _rec, _store = await session_on(repo, [])
     found = CodeMark(path=EXTRA, symbol="add", reason="fine")
-    await session._apply_record(PendingHonesty(marks=[("honesty", [], [found])]))  # pyright: ignore[reportPrivateUsage]
+    await honesty_gate._apply_record(session, PendingHonesty(marks=[("honesty", [], [found])]))  # pyright: ignore[reportPrivateUsage]
     assert states(session) == {repo.resolve()}
 
 
@@ -881,13 +902,13 @@ async def test_a_measured_write_set_brings_its_checkouts_into_the_scope(repo: Pa
     old = (repo / OLD).resolve()
     async with anyio.create_task_group() as tg:
         await session.start(tg)
-        await session._refresh_checkouts()  # pyright: ignore[reportPrivateUsage]
-        roots = await session._written_roots("call", None, (EXTRA, "README"))  # pyright: ignore[reportPrivateUsage]
+        await tool_gate._refresh_checkouts(session)  # pyright: ignore[reportPrivateUsage]
+        roots = await honesty_gate._written_roots(session, "call", None, (EXTRA, "README"))  # pyright: ignore[reportPrivateUsage]
         assert roots == [old, repo.resolve()]
         assert old in states(session)
-        assert not session._review_pending([old])  # pyright: ignore[reportPrivateUsage]
-        await session._note_change(roots)  # pyright: ignore[reportPrivateUsage]
-        assert session._review_pending([old])  # pyright: ignore[reportPrivateUsage]
+        assert not review_runs._review_pending(session, [old])  # pyright: ignore[reportPrivateUsage]
+        await review_runs._note_change(session, roots)  # pyright: ignore[reportPrivateUsage]
+        assert review_runs._review_pending(session, [old])  # pyright: ignore[reportPrivateUsage]
         await session.stop()
 
 
@@ -904,9 +925,9 @@ async def test_a_measured_write_set_brings_its_checkouts_into_the_scope(repo: Pa
 async def test_only_a_tool_that_can_write_project_files_schedules_a_review(
     repo: Path, tool: str, reviewed: bool
 ) -> None:
-    """S3: the rule of `Session._enter_scope`. A tool that writes no project file schedules
-    no background review. calu cannot know what an MCP tool writes, so its call schedules
-    one for the call's own checkouts."""
+    """S3: the rule of `calu.session.tool_gate._enter_scope`. A tool that writes no project
+    file schedules no background review. calu cannot know what an MCP tool writes, so its
+    call schedules one for the call's own checkouts."""
     call = {"tool": tool, "input": {"query": "x", "url": "https://example.org"}, "result": "ok"}
     reviews, _session = await reviews_of(repo, [call], prepare=False)
     assert reviews == ([{repo.resolve()}] if reviewed else [])
@@ -990,7 +1011,7 @@ async def test_a_withdrawal_reads_only_the_files_that_held_the_content(
 
     monkeypatch.setattr(HonestyState, "contents", listed)
     calls = count_reads(monkeypatch)
-    await session._log_withdrawn({"f" * 64})  # pyright: ignore[reportPrivateUsage]
+    await honesty_gate._log_withdrawn(session, {"f" * 64})  # pyright: ignore[reportPrivateUsage]
     assert calls == {"hashed": 0, "probed": 0} and "was withdrawn" not in logs(rec)
     await store.distrust_file(sha(CHANGED), "another session")
     session.trust_changed({"action": "remove", "sha256": sha(CHANGED), "session_id": "s-other"})
@@ -1000,34 +1021,37 @@ async def test_a_withdrawal_reads_only_the_files_that_held_the_content(
     assert "the stored trust of src/parser.py was withdrawn (by session s-other)" in logs(rec)
 
 
-async def test_a_checkout_that_enters_the_scope_during_the_trust_refresh(repo: Path) -> None:
+async def test_a_checkout_that_enters_the_scope_during_the_trust_refresh(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """S6: a step in a new worktree creates its state while another task reads the trust.
     The read does not fail, and the next look gives the new state its baseline."""
     await leave_foreign_worktree(repo)
     session, _rec, store = await session_on(repo, [])
     await certify_old(repo, store)
-    await session._refresh_checkouts()  # pyright: ignore[reportPrivateUsage]
+    await tool_gate._refresh_checkouts(session)  # pyright: ignore[reportPrivateUsage]
     old = session.checkouts.of(repo / OLD)
     assert old is not None
-    read_head = session._head  # pyright: ignore[reportPrivateUsage]
+    read_head = honesty_gate._head  # pyright: ignore[reportPrivateUsage]
     looks = 0
 
-    async def head(root: Path | None = None) -> str | None:
+    async def head(of: Session, root: Path | None = None) -> str | None:
         """Let the worktree enter the scope during the first look, then read HEAD.
 
         Args:
+            of: The session that reads.
             root: The checkout whose HEAD is read.
 
         Returns:
-            As `Session._head`.
+            As `calu.session.honesty_gate._head`.
         """
         nonlocal looks
         looks += 1
         if looks == 1:
-            await anyio.to_thread.run_sync(session._use_checkouts, [old])  # pyright: ignore[reportPrivateUsage]
-        return await read_head(root)
+            await anyio.to_thread.run_sync(honesty_states._use_checkouts, session, [old])  # pyright: ignore[reportPrivateUsage]
+        return await read_head(of, root)
 
-    session._head = head  # type: ignore[method-assign]  # pyright: ignore[reportPrivateUsage]
+    monkeypatch.setattr(honesty_gate, "_head", head)
     await session.honesty_snapshot()
     assert old.root in states(session)
     await session.honesty_snapshot()
@@ -1052,7 +1076,7 @@ def test_two_threads_get_one_state_for_a_checkout(repo: Path) -> None:
     def look() -> None:
         """Ask for the state together with the other threads."""
         start.wait()
-        found.append(session._state_of(old))  # pyright: ignore[reportPrivateUsage]
+        found.append(honesty_states._state_of(session, old))  # pyright: ignore[reportPrivateUsage]
 
     threads = [threading.Thread(target=look) for _ in range(8)]
     for thread in threads:

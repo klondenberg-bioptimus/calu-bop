@@ -13,6 +13,7 @@ import pytest
 
 from calu.claude import FakeRunner
 from calu.protocol.client import RequestFailed
+from calu.session import events as session_events
 from tests.unit.test_protocol_server import Events, client, served
 
 pytestmark = pytest.mark.anyio
@@ -148,8 +149,8 @@ async def test_a_usage_report_does_not_make_an_idle_session_look_busy(tmp_path: 
         async with client(run, events) as protocol:
             await protocol.request("session.start", {})
             assert (await protocol.request("state.get"))["state"] == "idle"
-            await run.session._on_runner_event(
-                UsageUpdate(rate_limits=[RateLimit(type="seven_day", utilization=0.1)])
+            await session_events._on_runner_event(
+                run.session, UsageUpdate(rate_limits=[RateLimit(type="seven_day", utilization=0.1)])
             )
             await events.wait_for("usage.update")
             assert (await protocol.request("state.get"))["state"] == "idle"

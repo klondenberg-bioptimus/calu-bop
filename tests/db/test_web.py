@@ -174,7 +174,7 @@ async def test_every_level_of_the_session_page_shows_an_answer_with_its_question
 ) -> None:
     """Requirement 86: the answers to Claude's questions flow into the requirements. The
     history keeps each answer whole, with the question it answers."""
-    from calu.session import QUESTION_ANSWER_TEMPLATE, question_lines
+    from calu.session.tool_gate import QUESTION_ANSWER_TEMPLATE, question_lines
 
     conn = await connect(db_url)
     try:

@@ -94,10 +94,11 @@ motion is checked itself:
   message stays inside the session**. Claude Code's `SendMessage` also reaches other sessions on
   the machine, whose steps no checker of this session sees. The session therefore compares the `to`
   value with its own subagents and sends a message to anything else to the command checker
-  (`Session._own_agent`, agent/records/PLAN.md D69). A message to its own subagent that is not
-  calu's relay of the user's words is Claude's own instruction and goes to the subagent checker
-  like a task (`Session._reviews_task`). calu's own relay always matches, because the id
-  it tells the main agent to use comes from that same registry.
+  (`calu.session.events._own_agent`, agent/records/PLAN.md D69). A message to its own
+  subagent that is not calu's relay of the user's words is Claude's own instruction and goes
+  to the subagent checker like a task (`calu.session.subagents._reviews_task`). calu's own
+  relay always matches, because the id it tells the main agent to use comes from that same
+  registry.
 * `Skill` loads instructions. The tool calls the skill then asks for are checked like any other.
 * `EnterWorktree` creates `.claude/worktrees/<name>` on a new branch from `HEAD` and moves the
   main agent into it (measured: `agent/records/notes/spike-results.md`, worktrees). It changes

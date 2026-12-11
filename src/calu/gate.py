@@ -1139,9 +1139,9 @@ class StepGate:
         if alarm is not None:
             # A backward clock jump makes the attribution of file changes unreliable (D32), so a
             # human decides before anything else runs. The alarm stays until a human has
-            # decided this escalation (`Session._ask`): one that ends without a decision (an
-            # interrupt, a timeout, a row that cannot be stored) leaves the next step
-            # escalated for the same reason.
+            # decided this escalation (`calu.session.tool_gate._ask`): one that ends without
+            # a decision (an interrupt, a timeout, a row that cannot be stored) leaves the
+            # next step escalated for the same reason.
             return Decided(
                 route=route,
                 decision=CheckDecision(
@@ -1220,7 +1220,8 @@ class StepGate:
             # an open escalation. `_auto_escalate` still applies the categories that always
             # wait for a human, and the rule for generated files.
             # With `changes.check_edits` "after" the same holds for an edit before its write:
-            # the session checks it after the tool result (`Session._check_tool_edit`).
+            # the session checks it after the tool result
+            # (`calu.session.found_changes._check_tool_edit`).
             unchecked = CheckDecision(
                 decision=Decision.PASS,
                 reason=UNCHECKED_REASON

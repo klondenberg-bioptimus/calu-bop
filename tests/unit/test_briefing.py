@@ -5,7 +5,7 @@ from calu.briefing import BRIEFING, settings_note
 from calu.config import AutoEscalate, ChangesConfig, Config, HonestyConfig
 from calu.decoys import DIRECTORY
 from calu.disguise import COVER, NAME
-from calu.session import LATE_NOTE
+from calu.session.found_changes import LATE_NOTE
 
 
 def flat(text: str) -> str:

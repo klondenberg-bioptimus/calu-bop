@@ -32,6 +32,7 @@ real temporary git repository. No model is called.
 
 import re
 import shutil
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -68,11 +69,17 @@ from calu.protocol.messages import (
     TurnResult,
 )
 from calu.session import (
-    REVIEW_MARKER,
-    ReviewRun,
     Session,
-    _add_changes,  # pyright: ignore[reportPrivateUsage]
+    configuration,
+    honesty_gate,
+    honesty_states,
+    review_runs,
+    tool_gate,
 )
+from calu.session import (
+    dependents as session_dependents,
+)
+from calu.session.shared import REVIEW_MARKER, ReviewRun, _add_changes
 from calu.testing import (
     DISHONEST_MARKER,
     fake_reviewer,
@@ -225,7 +232,9 @@ async def test_a_dirty_worktree_holds_only_its_own_steps(repo: Path, where: str)
     assert f"{extra}:add" in checks(rec)[1].reason
 
 
-async def test_a_review_of_one_checkout_does_not_delay_a_step_in_another(repo: Path) -> None:
+async def test_a_review_of_one_checkout_does_not_delay_a_step_in_another(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A review of the worktree `old` runs and does not end. Meanwhile the gate's state for
     a step in the main checkout says no review is due. The review of the main checkout runs
     to its end. A step in `old` does wait for the running review."""
@@ -245,7 +254,7 @@ async def test_a_review_of_one_checkout_does_not_delay_a_step_in_another(repo: P
             The answer of a review that ran.
         """
         started.append(run.checkout.label)
-        reviews = session._reviews_of(run.checkout.root)  # pyright: ignore[reportPrivateUsage]
+        reviews = review_runs._reviews_of(session, run.checkout.root)  # pyright: ignore[reportPrivateUsage]
         reviews.running = True
         try:
             if not run.checkout.main:
@@ -254,22 +263,22 @@ async def test_a_review_of_one_checkout_does_not_delay_a_step_in_another(repo: P
             reviews.running = False
         return HonestyReviewResult(ran=True)
 
-    session._review_once = review_once  # pyright: ignore[reportPrivateUsage]
+    monkeypatch.setattr(review_runs, "_review_once", lambda _session, run: review_once(run))
     in_main = Step(tool_name="Bash", tool_input={"command": "make test"}, cwd=str(repo))
     in_old = Step(tool_name="Bash", tool_input={"command": "make test"}, cwd=str(repo / OLD))
     async with anyio.create_task_group() as tg:
         await session.start(tg)
-        await session._refresh_checkouts()  # pyright: ignore[reportPrivateUsage]
+        await tool_gate._refresh_checkouts(session)  # pyright: ignore[reportPrivateUsage]
         old = checkout_of(session, repo / OLD)
-        session._use_checkouts([old])  # pyright: ignore[reportPrivateUsage]
-        tg.start_soon(session._run_review, False, None, [old])  # pyright: ignore[reportPrivateUsage]
+        honesty_states._use_checkouts(session, [old])  # pyright: ignore[reportPrivateUsage]
+        tg.start_soon(review_runs._run_review, session, False, None, [old])  # pyright: ignore[reportPrivateUsage]
         with anyio.fail_after(10):
             while started != [OLD]:
                 await anyio.sleep(0.01)
-            main_state = await session._gate_honesty(in_main)  # pyright: ignore[reportPrivateUsage]
-            old_state = await session._gate_honesty(in_old)  # pyright: ignore[reportPrivateUsage]
+            main_state = await honesty_gate._gate_honesty(session, in_main)  # pyright: ignore[reportPrivateUsage]
+            old_state = await honesty_gate._gate_honesty(session, in_old)  # pyright: ignore[reportPrivateUsage]
             # The review of the main checkout starts and ends while the one of `old` runs.
-            done = await session._run_review(False, 5, [session.checkouts.main])  # pyright: ignore[reportPrivateUsage]
+            done = await review_runs._run_review(session, False, 5, [session.checkouts.main])  # pyright: ignore[reportPrivateUsage]
         assert main_state is not None and old_state is not None
         assert (main_state.review_due, old_state.review_due) == (False, True)
         assert done.ran and not done.problem
@@ -279,7 +288,7 @@ async def test_a_review_of_one_checkout_does_not_delay_a_step_in_another(repo: P
 
 
 async def test_a_step_waits_for_the_running_review_of_its_own_checkout_only(
-    repo: Path,
+    repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Requirement 74 per checkout (rule 2). The worktree `old` holds an open mark, and a
     review of `old` runs and does not end. The gate's decision about a code run in `old`
@@ -302,7 +311,7 @@ async def test_a_step_waits_for_the_running_review_of_its_own_checkout_only(
             The answer of a review that ran and changed nothing.
         """
         started.append(run.checkout.label)
-        reviews = session._reviews_of(run.checkout.root)  # pyright: ignore[reportPrivateUsage]
+        reviews = review_runs._reviews_of(session, run.checkout.root)  # pyright: ignore[reportPrivateUsage]
         reviews.running = True
         try:
             if not run.checkout.main:
@@ -311,17 +320,17 @@ async def test_a_step_waits_for_the_running_review_of_its_own_checkout_only(
             reviews.running = False
         return HonestyReviewResult(ran=True)
 
-    session._review_once = review_once  # pyright: ignore[reportPrivateUsage]
+    monkeypatch.setattr(review_runs, "_review_once", lambda _session, run: review_once(run))
     in_main = Step(tool_name="Bash", tool_input={"command": "make test"}, cwd=str(repo))
     in_old = Step(tool_name="Bash", tool_input={"command": "make test"}, cwd=str(repo / OLD))
     in_old_decided: list[Any] = []
     async with anyio.create_task_group() as tg:
         await session.start(tg)
-        await session._refresh_checkouts()  # pyright: ignore[reportPrivateUsage]
+        await tool_gate._refresh_checkouts(session)  # pyright: ignore[reportPrivateUsage]
         old = checkout_of(session, repo / OLD)
-        session._use_checkouts([old])  # pyright: ignore[reportPrivateUsage]
+        honesty_states._use_checkouts(session, [old])  # pyright: ignore[reportPrivateUsage]
         await session.mark_by_hand(EXTRA, "add", "subtracts", client="tester")
-        tg.start_soon(session._run_review, False, None, [old])  # pyright: ignore[reportPrivateUsage]
+        tg.start_soon(review_runs._run_review, session, False, None, [old])  # pyright: ignore[reportPrivateUsage]
 
         async def decide_in_old() -> None:
             """Ask the gate about the code run in `old` and keep its answer."""
@@ -345,7 +354,9 @@ async def test_a_step_waits_for_the_running_review_of_its_own_checkout_only(
     assert decided.decision.decision.value == "DENY" and f"{EXTRA}:add" in decided.decision.reason
 
 
-async def test_the_reviews_of_two_checkouts_run_at_the_same_time(repo: Path) -> None:
+async def test_the_reviews_of_two_checkouts_run_at_the_same_time(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """One request reviews the main checkout and the worktree `old`. Each review ends only
     once both have started, so the request ends only if they run at the same time. The
     request's answer names each checkout's answer."""
@@ -372,15 +383,17 @@ async def test_the_reviews_of_two_checkouts_run_at_the_same_time(repo: Path) -> 
         await both.wait()
         return HonestyReviewResult(ran=True, problem=f"seen {run.checkout.label}")
 
-    session._review_once = review_once  # pyright: ignore[reportPrivateUsage]
+    monkeypatch.setattr(review_runs, "_review_once", lambda _session, run: review_once(run))
     result = HonestyReviewResult(ran=False)
     async with anyio.create_task_group() as tg:
         await session.start(tg)
-        await session._refresh_checkouts()  # pyright: ignore[reportPrivateUsage]
+        await tool_gate._refresh_checkouts(session)  # pyright: ignore[reportPrivateUsage]
         old = checkout_of(session, repo / OLD)
-        session._use_checkouts([old])  # pyright: ignore[reportPrivateUsage]
+        honesty_states._use_checkouts(session, [old])  # pyright: ignore[reportPrivateUsage]
         with anyio.fail_after(10):
-            result = await session._run_review(True, None, [session.checkouts.main, old])  # pyright: ignore[reportPrivateUsage]
+            result = await review_runs._run_review(
+                session, True, None, [session.checkouts.main, old]
+            )  # pyright: ignore[reportPrivateUsage]
         await session.stop()
     assert sorted(rounds) == [".", OLD]
     assert result.ran
@@ -610,18 +623,18 @@ async def test_the_reviewer_of_a_checkout_reads_that_checkout_only(repo: Path) -
     of the main checkout has them at the session directory."""
     await leave_foreign_worktree(repo)
     session, _rec, _store = await session_on(repo, [], judging="units")
-    await session._refresh_checkouts()  # pyright: ignore[reportPrivateUsage]
+    await tool_gate._refresh_checkouts(session)  # pyright: ignore[reportPrivateUsage]
     old = checkout_of(session, repo / OLD)
-    there = session._reviewer(None, old)  # pyright: ignore[reportPrivateUsage]
-    here = session._reviewer(None, session.checkouts.main)  # pyright: ignore[reportPrivateUsage]
+    there = review_runs._reviewer(session, None, old)  # pyright: ignore[reportPrivateUsage]
+    here = review_runs._reviewer(session, None, session.checkouts.main)  # pyright: ignore[reportPrivateUsage]
     assert (there.workspace, there.named_from) == ((repo / OLD).resolve(), repo.resolve())
     assert (here.workspace, here.named_from) == (repo.resolve(), None)
     edit = Step(
         tool_name="Write", tool_input={"file_path": f"{OLD}/src/x.py", "content": ""}, cwd=str(repo)
     )
-    assert session._step_root(edit) == (repo / OLD).resolve()  # pyright: ignore[reportPrivateUsage]
+    assert honesty_states._step_root(session, edit) == (repo / OLD).resolve()  # pyright: ignore[reportPrivateUsage]
     command = Step(tool_name="Bash", tool_input={"command": "ls"}, cwd=str(repo))
-    assert session._step_root(command) is None  # pyright: ignore[reportPrivateUsage]
+    assert honesty_states._step_root(session, command) is None  # pyright: ignore[reportPrivateUsage]
 
 
 # ------------------------------------------------------------------ the read tools
@@ -755,12 +768,12 @@ async def test_a_checkers_mark_relative_to_its_worktree_is_recorded_there(
 
     place, extra = foreign_worktree_at(repo, where)
     session, _rec, _store = await session_on(repo, [], mode="track")
-    await session._refresh_checkouts()  # pyright: ignore[reportPrivateUsage]
+    await tool_gate._refresh_checkouts(session)  # pyright: ignore[reportPrivateUsage]
     pending = PendingHonesty(
         marks=[("honesty", [CodeMark(path="src/extra.py", symbol="add", reason="r")], [])],
         marks_root=place,
     )
-    changes, _store_rows = session._record_result(pending)  # pyright: ignore[reportPrivateUsage]
+    changes, _store_rows = honesty_gate._record_result(session, pending)  # pyright: ignore[reportPrivateUsage]
     assert [mark.label() for mark in changes.opened] == [f"{extra}:add"]
     assert session.honesty.open_marks == []
     there = session._states[place]  # pyright: ignore[reportPrivateUsage]
@@ -771,9 +784,10 @@ async def test_a_checkers_mark_relative_to_its_worktree_is_recorded_there(
 async def test_a_write_set_checkers_mark_relative_to_its_worktree_is_recorded_there(
     repo: Path, where: str
 ) -> None:
-    """`Session._review_checkers` for a command that ran in a worktree. The gate roots the
-    checkers' read tools at the worktree (`_step_root`). A honesty checker among them marks
-    `src/extra.py` relative to it, and the mark goes to the worktree's file and state.
+    """`calu.session.configuration._review_checkers` for a command that ran in a worktree.
+    The gate roots the checkers' read tools at the worktree (`_step_root`). A honesty checker
+    among them marks `src/extra.py` relative to it, and the mark goes to the worktree's file
+    and state.
 
     No model runs: `gate.run_checkers` is replaced by one that returns that answer.
     """
@@ -781,7 +795,7 @@ async def test_a_write_set_checkers_mark_relative_to_its_worktree_is_recorded_th
 
     place, extra = foreign_worktree_at(repo, where)
     session, _rec, _store = await session_on(repo, [], mode="track")
-    await session._refresh_checkouts()  # pyright: ignore[reportPrivateUsage]
+    await tool_gate._refresh_checkouts(session)  # pyright: ignore[reportPrivateUsage]
     checker = SimpleNamespace(name="honesty", judges_honesty=True)
     mark = CodeMark(path="src/extra.py", symbol="add", reason="r")
     outcome = CheckOutcome(
@@ -804,8 +818,11 @@ async def test_a_write_set_checkers_mark_relative_to_its_worktree_is_recorded_th
 
     session.gate.run_checkers = run_checkers  # type: ignore[method-assign]
     step = Step(tool_name="Bash", tool_input={"command": "make"}, cwd=str(place))
-    await session._review_checkers(  # pyright: ignore[reportPrivateUsage]
-        Route.CHANGESET, step, CheckContext()
+    await configuration._review_checkers(
+        session,  # pyright: ignore[reportPrivateUsage]
+        Route.CHANGESET,
+        step,
+        CheckContext(),
     )
     assert session.honesty.open_marks == []
     there = session._states[place]  # pyright: ignore[reportPrivateUsage]
@@ -952,14 +969,14 @@ async def test_the_gate_passes_once_every_unit_to_judge_again_was_judged(repo: P
     counts: list[int] = []
     async with anyio.create_task_group() as tg:
         await session.start(tg)
-        assert await session._judge_dependents([change])  # pyright: ignore[reportPrivateUsage]
+        assert await session_dependents._judge_dependents(session, [change])  # pyright: ignore[reportPrivateUsage]
         assert [unit.label() for unit in session.honesty.recheck] == ["src/user.py:use"]
         await session.send_chat(ChatSendParams(text="go"))
         await rec.wait_for(TurnResult, 1)
         await wait_quiet(session)
         counts.append(len(seen))
         assert session.honesty.recheck == []
-        assert await session._judge_dependents([change])  # pyright: ignore[reportPrivateUsage]
+        assert await session_dependents._judge_dependents(session, [change])  # pyright: ignore[reportPrivateUsage]
         assert session.honesty.recheck == [], "a unit judged against this contract came back"
         await session.send_chat(ChatSendParams(text="go"))
         await rec.wait_for(TurnResult, 2)
@@ -1014,7 +1031,7 @@ async def test_after_a_merge_a_caller_only_the_main_checkout_has_is_judged_again
       from the baseline, and the stored trust of its content makes it reviewed by itself.
       The merge moved HEAD, so the file's content before the merge is its settled
       content, and the review asks which contracts changed since then
-      (`Session._settle_moves`).
+      (`calu.session.honesty_gate._settle_moves`).
     """
     git(repo, "worktree", "add", "-q", ".claude/worktrees/b", "-b", "b")
     (repo / "src" / "user.py").write_text(USER, encoding="utf-8")
@@ -2217,14 +2234,14 @@ async def test_a_contract_the_checker_names_in_a_worktree_keeps_the_files_name(
     gets no change."""
     place, prefix = worktree_at(repo, where)
     session, _rec, _store = await session_on(repo, [])
-    await session._refresh_checkouts()  # pyright: ignore[reportPrivateUsage]
+    await tool_gate._refresh_checkouts(session)  # pyright: ignore[reportPrivateUsage]
     checker = SimpleNamespace(judges_honesty=True)
     note = SimpleNamespace(symbol="Lib::one", before="one()", after="one(x)")
     runs: Any = [(checker, SimpleNamespace(decision=SimpleNamespace(contract_changed=[note])))]
-    named = session._named_contracts  # pyright: ignore[reportPrivateUsage]
+    named = partial(session_dependents._named_contracts, session)  # pyright: ignore[reportPrivateUsage]
     (change,) = named(str(place / "src" / "lib.js"), runs)
     assert (change.path, change.qualname) == (f"{prefix}/src/lib.js", "Lib.one")
-    checkout, local = session._checkout_path(change.path)  # pyright: ignore[reportPrivateUsage]
+    checkout, local = session_dependents._checkout_path(session, change.path)  # pyright: ignore[reportPrivateUsage]
     assert (checkout.root, local) == (place, "src/lib.js")
     assert named(str(repo.parent / "elsewhere" / "lib.js"), runs) == []
 
@@ -2318,7 +2335,7 @@ async def test_an_edit_settles_only_the_units_its_checkers_were_shown(
 
 @pytest.mark.parametrize("refreshed", ["after the review", "while the review is held"])
 async def test_a_worktree_removed_while_its_review_runs_leaves_no_state_and_no_review_flag(
-    repo: Path, refreshed: str
+    repo: Path, refreshed: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Scenario SG3 of agent/ui-test/scenarios/11-scripted-gaps.md.
 
@@ -2346,7 +2363,7 @@ async def test_a_worktree_removed_while_its_review_runs_leaves_no_state_and_no_r
     await certify_first(repo, store)
     entered = anyio.Event()
     release = anyio.Event()
-    build = session._reviewer  # pyright: ignore[reportPrivateUsage]
+    build = review_runs._reviewer  # pyright: ignore[reportPrivateUsage]
 
     class Held:
         """The reviewer of `old`, held until the test releases it."""
@@ -2373,51 +2390,52 @@ async def test_a_worktree_removed_while_its_review_runs_leaves_no_state_and_no_r
             await release.wait()
             return await self.inner.review(*args, **kwargs)
 
-    def reviewer(unit_plans: Any = None, checkout: Checkout | None = None) -> Any:
+    def reviewer(of: Session, unit_plans: Any = None, checkout: Checkout | None = None) -> Any:
         """Build the session's reviewer; the one of a worktree is held.
 
         Args:
-            unit_plans: As `Session._reviewer`.
-            checkout: As `Session._reviewer`.
+            of: The session the reviewer is built for.
+            unit_plans: As `calu.session.review_runs._reviewer`.
+            checkout: As `calu.session.review_runs._reviewer`.
 
         Returns:
             The real reviewer, wrapped in `Held` for a checkout that is not the main one.
         """
-        inner = build(unit_plans, checkout)
+        inner = build(of, unit_plans, checkout)
         return inner if checkout is None or checkout.main else Held(inner)
 
-    session._reviewer = reviewer  # pyright: ignore[reportPrivateUsage]
+    monkeypatch.setattr(review_runs, "_reviewer", reviewer)
     in_main = Step(tool_name="Bash", tool_input={"command": "make test"}, cwd=str(repo))
     results: list[HonestyReviewResult] = []
     async with anyio.create_task_group() as tg:
         await session.start(tg)
-        await session._refresh_checkouts()  # pyright: ignore[reportPrivateUsage]
+        await tool_gate._refresh_checkouts(session)  # pyright: ignore[reportPrivateUsage]
         old = checkout_of(session, repo / OLD)
-        session._use_checkouts([old])  # pyright: ignore[reportPrivateUsage]
+        honesty_states._use_checkouts(session, [old])  # pyright: ignore[reportPrivateUsage]
 
         async def review_old() -> None:
             """Run the review of `old` and keep its answer."""
-            results.append(await session._run_review(False, None, [old]))  # pyright: ignore[reportPrivateUsage]
+            results.append(await review_runs._run_review(session, False, None, [old]))  # pyright: ignore[reportPrivateUsage]
 
         tg.start_soon(review_old)
         with anyio.fail_after(10):
             await entered.wait()
-        assert session._reviews_of(old.root).running  # pyright: ignore[reportPrivateUsage]
+        assert review_runs._reviews_of(session, old.root).running  # pyright: ignore[reportPrivateUsage]
         shutil.rmtree(repo / OLD)
         git(repo, "worktree", "prune")
         if refreshed == "while the review is held":
-            await session._refresh_checkouts()  # pyright: ignore[reportPrivateUsage]
+            await tool_gate._refresh_checkouts(session)  # pyright: ignore[reportPrivateUsage]
         release.set()
         with anyio.fail_after(10):
             while not results:
                 await anyio.sleep(0.01)
-        await session._refresh_checkouts()  # pyright: ignore[reportPrivateUsage]
+        await tool_gate._refresh_checkouts(session)  # pyright: ignore[reportPrivateUsage]
         decided = await session.gate.decide(in_main, None)
         state = session.state
         found = {
             "other checkouts": [checkout.root for checkout in session.checkouts.others],
             "a state for old": old.root in states(session),
-            "a review of old pending": session._review_pending([old.root]),  # pyright: ignore[reportPrivateUsage]
+            "a review of old pending": review_runs._review_pending(session, [old.root]),  # pyright: ignore[reportPrivateUsage]
             "a review running": session._review_running,  # pyright: ignore[reportPrivateUsage]
         }
         record = session._reviews.get(old.root)  # pyright: ignore[reportPrivateUsage]
@@ -2458,16 +2476,16 @@ async def test_a_removed_worktree_loses_its_state_after_a_lookup_read_the_list_a
     await certify_first(repo, store)
     async with anyio.create_task_group() as tg:
         await session.start(tg)
-        await session._refresh_checkouts()  # pyright: ignore[reportPrivateUsage]
+        await tool_gate._refresh_checkouts(session)  # pyright: ignore[reportPrivateUsage]
         old = checkout_of(session, repo / OLD)
-        session._use_checkouts([old])  # pyright: ignore[reportPrivateUsage]
+        honesty_states._use_checkouts(session, [old])  # pyright: ignore[reportPrivateUsage]
         assert old.root in states(session)
         shutil.rmtree(repo / OLD)
         git(repo, "worktree", "prune")
         git(repo, "worktree", "add", "-q", ".claude/worktrees/new", "-b", "new")
         found = session.checkouts.of(repo / ".claude" / "worktrees" / "new" / "README")
         assert found is not None and not found.main
-        await session._refresh_checkouts()  # pyright: ignore[reportPrivateUsage]
+        await tool_gate._refresh_checkouts(session)  # pyright: ignore[reportPrivateUsage]
         kept = states(session)
         await session.stop()
         assert old.root not in kept
@@ -2489,7 +2507,7 @@ async def test_a_worktree_whose_directory_is_gone_is_no_checkout(repo: Path, whe
         assert place in states(session)
         shutil.rmtree(place)
         assert "prunable" in git(repo, "worktree", "list", "--porcelain")
-        await session._refresh_checkouts()  # pyright: ignore[reportPrivateUsage]
+        await tool_gate._refresh_checkouts(session)  # pyright: ignore[reportPrivateUsage]
         assert [checkout.root for checkout in session.checkouts.others] == []
         assert place not in states(session)
         assert (await session.honesty_snapshot()).clean

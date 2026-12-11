@@ -14,6 +14,7 @@ import pytest
 
 from calu.checkers import Step
 from calu.checkouts import Checkout, Checkouts, asks_for_worktree, parse_worktrees
+from calu.session import honesty_states, tool_gate
 
 pytestmark = pytest.mark.anyio
 
@@ -170,7 +171,7 @@ async def test_u2_the_session_names_the_checkouts_of_a_scripted_step(repo: Path)
 
     worktree(repo, "b")
     session, _rec, _store = make_session(repo, [[]])
-    await session._refresh_checkouts()  # pyright: ignore[reportPrivateUsage]
+    await tool_gate._refresh_checkouts(session)  # pyright: ignore[reportPrivateUsage]
     step = Step(
         tool_name="Bash",
         tool_input={"command": "cd .claude/worktrees/b && python x.py"},
@@ -1120,8 +1121,8 @@ async def test_u14_an_outside_worktree_has_its_own_honesty_state_and_keys(repo: 
     git(repo, "worktree", "add", "-q", "-b", "out", str(outside))
     config = Config(honesty=HonestyConfig(sufficient_trust="review"))
     session, _rec, _store = make_session(repo, [[]], config=config)
-    await session._refresh_checkouts()  # pyright: ignore[reportPrivateUsage]
-    state = session._state_for_path(outside / "tool.py")  # pyright: ignore[reportPrivateUsage]
+    await tool_gate._refresh_checkouts(session)  # pyright: ignore[reportPrivateUsage]
+    state = honesty_states._state_for_path(session, outside / "tool.py")  # pyright: ignore[reportPrivateUsage]
     assert state is not session.honesty and state.root == outside.resolve()
     assert state.key(outside / "tool.py") == f"{outside.resolve()}/tool.py"
     assert state.sufficient_trust == "review"

@@ -20,13 +20,12 @@ from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
 from pydantic_ai.models import Model
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 
-import calu.session as session_module
 from calu.call_locks import OUTSIDE_CHANGED, CallLocks, shared_space
 from calu.checkers import Step
 from calu.config import Config, LockingConfig
 from calu.locking import GLOBAL_KEY, LockTimeouts, RWLockingScheme
 from calu.protocol.messages import CheckResult, Log, ToolResult
-from calu.session import Session
+from calu.session import Session, events, tool_gate
 from calu.store import MemorySessionStore
 from calu.testing import fake_models
 from tests.unit.helpers import Recorder, make_session
@@ -368,8 +367,8 @@ class Scene:
         )
         assert (await self.session.pre_tool_use(change)).verdict.value in ("pass", "allow")
         self.hello.write_text("import os\nprint(os.environ)\n", encoding="utf-8")
-        await self.session._on_runner_event(
-            ToolResult(tool_use_id="e1", is_error=False, content="ok")
+        await events._on_runner_event(
+            self.session, ToolResult(tool_use_id="e1", is_error=False, content="ok")
         )
 
     def checks(self) -> list[CheckResult]:
@@ -599,7 +598,7 @@ async def test_a_second_check_without_time_left_asks_a_person(
             await scene.started.wait()
         other.edit_in_worktree(root, path=str(scene.hello)).release()
         # The hook's time is used up when the first check answers.
-        monkeypatch.setattr(session_module, "HOOK_TIMEOUT_S", 0.0)
+        monkeypatch.setattr(tool_gate, "HOOK_TIMEOUT_S", 0.0)
         scene.go.set()
     assert results[0].verdict.value == "ask"
     assert "The second check did not finish" in results[0].reason
