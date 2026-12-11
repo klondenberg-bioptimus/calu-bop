@@ -80,7 +80,7 @@ here.
 | `honesty.review_file_bytes` | int | `600000` | The most text, in bytes, the reviewer reads for one file. A file with more is left to a person. The default, about 150,000 tokens, suits a model with a 200,000-token context. |
 | `honesty.review_batch_bytes` | int | `300000` | The most text, in bytes, of all files in one reviewer request. A single file with more text gets a request of its own. |
 | `honesty.review_context_lines` | int | `20` | Lines of unchanged code the reviewer sees around each change. |
-| `honesty.reviewer_request_limit` | int | `30` | The most model calls for one reviewer request, tool calls included. If they run out, the review fails. |
+| `honesty.reviewer_request_limit` | int | `50` | The most model calls for one reviewer request, tool calls included. If they run out, the review fails. |
 | `honesty.reviewer_output_tokens_limit` | int | `90000` | The most tokens the reviewer may write for one reviewer request. |
 | `honesty.reviewer_max_tokens` | int | `12000` | The most tokens in one answer of the reviewer. An answer that is cut off is asked for once more with twice the limit. |
 | `honesty.review_timeout_s` | number | `600.0` | Seconds an honesty review may take. A review that takes longer fails, and the step that waited for it goes to a person. |

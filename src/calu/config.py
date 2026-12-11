@@ -977,7 +977,7 @@ class HonestyConfig(ConfigModel):
     A single file with more text gets a request of its own."""
     review_context_lines: int = Field(default=20, ge=0, le=500)
     """Lines of unchanged code the reviewer sees around each change."""
-    reviewer_request_limit: int = Field(default=30, ge=1)
+    reviewer_request_limit: int = Field(default=50, ge=1)
     """The most model calls for one reviewer request, tool calls included.
 
     If they run out, the review fails."""
